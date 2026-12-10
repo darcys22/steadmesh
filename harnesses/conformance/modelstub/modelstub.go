@@ -3,7 +3,8 @@
 // not. Harness conformance tests run real harness binaries against it, and the
 // e2e fakes serve it in the cluster.
 //
-// The reply depends on the conversation since the latest user text:
+// Scripts come from the primary message body in a rendered Steadmesh delivery,
+// or from the plain user text when a client sends a script directly.
 //   - each line "CALL <tool> <json>" in that text is one tool call, made in
 //     order, one per model request (memory.write matches
 //     mcp__steadmesh__memory_write, or the memory_write function in a
@@ -23,6 +24,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/darcys22/steadmesh/pkg/runtimeapi"
 )
 
 // API names as used by the platform (harnesses.API*).
@@ -128,15 +131,31 @@ type action struct {
 	slow      bool
 }
 
+func scriptBody(prompt string) string {
+	_, tail, wrapped := strings.Cut(prompt, "<platform_message>\n")
+	if !wrapped {
+		return prompt
+	}
+	raw, _, closed := strings.Cut(tail, "\n</platform_message>")
+	var record struct {
+		Message runtimeapi.Envelope `json:"message"`
+	}
+	if !closed || json.Unmarshal([]byte(raw), &record) != nil {
+		return ""
+	}
+	return record.Message.Body
+}
+
 func decide(r Request, tools []offered) action {
-	calls := callRe.FindAllStringSubmatch(r.LastUser, -1)
-	if len(calls) == 0 && strings.Contains(r.LastUser, ProbeMarker) {
+	body := scriptBody(r.LastUser)
+	calls := callRe.FindAllStringSubmatch(body, -1)
+	if len(calls) == 0 && strings.Contains(body, ProbeMarker) {
 		calls = [][]string{{"", "self", "{}"}}
 	}
 	if r.ToolResults >= len(calls) && r.ToolResults > 0 {
 		return action{text: "done: " + clip(r.ToolResult, 200)}
 	}
-	if strings.Contains(r.LastUser, "SLOW") {
+	if strings.Contains(body, "SLOW") {
 		return action{slow: true}
 	}
 	if len(calls) == 0 {
