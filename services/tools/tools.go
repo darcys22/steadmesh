@@ -20,6 +20,7 @@ import (
 	"github.com/darcys22/steadmesh/services/gateway"
 	"github.com/darcys22/steadmesh/services/metrics"
 	"github.com/darcys22/steadmesh/services/store"
+	"github.com/google/jsonschema-go/jsonschema"
 )
 
 // MaxResultBytes bounds a tool result (ADR-0006).
@@ -66,8 +67,9 @@ type tool struct {
 
 // Registry holds the tools.
 type Registry struct {
-	d     Deps
-	tools []*tool
+	d       Deps
+	tools   []*tool
+	schemas map[string]*jsonschema.Resolved
 }
 
 // New returns the registry of all platform tools.
@@ -88,6 +90,16 @@ func New(d Deps) *Registry {
 	r.tools = append(r.tools, r.nativeTeamTools()...)
 	r.tools = append(r.tools, r.contextTools()...)
 	r.tools = append(r.tools, r.skillTools()...)
+	// Compile platform-owned contracts once; a broken contract must never
+	// silently disable enforcement.
+	r.schemas = make(map[string]*jsonschema.Resolved, len(r.tools))
+	for _, t := range r.tools {
+		schema, err := runtimeapi.CompileToolArguments(t.schema)
+		if err != nil {
+			panic(fmt.Sprintf("invalid platform tool schema %s: %v", t.name, err))
+		}
+		r.schemas[t.name] = schema
+	}
 	return r
 }
 
@@ -131,6 +143,7 @@ func (r *Registry) Call(ctx context.Context, name string, c *Call) (runtimeapi.T
 	}
 	t := r.tools[i]
 	if t.mutating && !c.HasGeneration {
+		r.audit(ctx, c, name, "deny", "missing_generation")
 		return runtimeapi.ToolCallResult{}, ErrFenced
 	}
 	if len(c.Args) == 0 || string(c.Args) == "null" {
@@ -139,8 +152,14 @@ func (r *Registry) Call(ctx context.Context, name string, c *Call) (runtimeapi.T
 	var out any
 	var err error
 	if !t.allowed(&c.Seat.Manifest, &c.Org.Manifest) {
+		r.audit(ctx, c, name, "deny", "capability")
 		err = toolErr("forbidden", "tool %s is not permitted for this seat", name)
+	} else if validationErr := runtimeapi.ValidateToolArguments(r.schemas[name], c.Args); validationErr != nil {
+		r.audit(ctx, c, name, "deny", "invalid_arguments")
+		// Validator errors can contain caller data. Do not echo them into logs.
+		err = toolErr("invalid", "arguments do not match the tool input schema")
 	} else {
+		r.audit(ctx, c, name, "admit", "tool_contract")
 		out, err = t.handle(ctx, c)
 	}
 	res, err := r.result(out, err)
@@ -152,6 +171,17 @@ func (r *Registry) Call(ctx context.Context, name string, c *Call) (runtimeapi.T
 	}
 	r.d.Metrics.ToolCalls.WithLabelValues(name, result).Inc()
 	return res, err
+}
+
+// audit records admission at the tool boundary, not successful execution.
+// Resource-level authorization and transaction fencing still happen downstream.
+func (r *Registry) audit(ctx context.Context, c *Call, name, decision, reason string) {
+	if r.d.Log == nil {
+		return
+	}
+	r.d.Log.InfoContext(ctx, "tool admission", "organization_id", c.Seat.OrganizationID,
+		"seat_id", c.Seat.ID, "execution_id", c.ExecutionID, "policy_revision", c.Seat.PolicyRevision,
+		"tool", name, "decision", decision, "reason", reason)
 }
 
 func (r *Registry) result(out any, err error) (runtimeapi.ToolCallResult, error) {

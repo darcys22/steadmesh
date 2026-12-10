@@ -201,6 +201,12 @@ func ValidateTaskStructuredResult(req TaskRunRequest, finish TaskRunFinish) erro
 // values and non-UTF-8 input. Numbers follow binary64 JSON validation semantics;
 // integers beyond the exact binary64 range are rejected instead of rounded.
 func decodeBoundedJSON(raw []byte, maxBytes int) (any, error) {
+	return decodeBoundedJSONNumbers(raw, maxBytes, false)
+}
+
+// preserveNumbers selects exact json.Number validation for tool inputs; task
+// outputs retain the existing binary64 contract.
+func decodeBoundedJSONNumbers(raw []byte, maxBytes int, preserveNumbers bool) (any, error) {
 	if len(raw) == 0 || len(raw) > maxBytes || !utf8.Valid(raw) {
 		return nil, fmt.Errorf("JSON must be UTF-8 and between 1 and %d bytes", maxBytes)
 	}
@@ -269,6 +275,23 @@ func decodeBoundedJSON(raw []byte, maxBytes int) (any, error) {
 				exponent, err := strconv.Atoi(token[i+1:])
 				if err != nil || exponent < -308 || exponent > 308 {
 					return nil, fmt.Errorf("number exponent outside supported range")
+				}
+			}
+			if preserveNumbers {
+				// The schema validator classifies json.Number as a string.
+				// Preserve integral inputs as native exact integer values instead.
+				exact, ok := new(big.Rat).SetString(token)
+				if !ok {
+					return nil, fmt.Errorf("invalid numeric value")
+				}
+				if exact.IsInt() {
+					if exact.Num().IsInt64() {
+						return exact.Num().Int64(), nil
+					}
+					if exact.Num().IsUint64() {
+						return exact.Num().Uint64(), nil
+					}
+					return nil, fmt.Errorf("integer exceeds 64-bit range")
 				}
 			}
 			n, err := t.Float64()

@@ -178,10 +178,17 @@ func (s *server) callTool(w http.ResponseWriter, r *http.Request, q *seatReq) {
 		writeError(w, http.StatusForbidden, "forbidden", "tool is not delegated to this worker")
 		return
 	}
-	var req runtimeapi.ToolCallRequest
-	if !decodeBody(w, r, &req) {
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBody))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid", "invalid tool request body")
 		return
 	}
+	fields, err := connectors.ParamsObject(body)
+	if err != nil || len(fields) > 1 || (len(fields) == 1 && fields["arguments"] == nil) {
+		writeError(w, http.StatusBadRequest, "invalid", "invalid tool request envelope")
+		return
+	}
+	req := runtimeapi.ToolCallRequest{Arguments: fields["arguments"]}
 	annotate(r.Context(), "tool", name)
 	res, err := s.Tools.Call(r.Context(), name, &tools.Call{Seat: q.seat, Org: q.org, Generation: q.gen, HasGeneration: q.hasGen,
 		ExecutionID: q.execution, Args: req.Arguments})
