@@ -180,7 +180,7 @@ func (a *RestrictedAdapter) Deliver(ctx context.Context, d harnesses.Delivery) (
 	}
 	if err == nil {
 		var terminal Observation
-		terminal, err = a.launcher.Run(tctx, env, recovery.Note+"\n\n"+harnesses.RenderEnvelope(d), func(o Observation) {
+		terminal, err = a.launcher.Run(tctx, env, harnesses.RenderRecovery(env.Bootstrap.Recovery, recovery.Note)+harnesses.RenderEnvelope(d), func(o Observation) {
 			switch o.Kind {
 			case "output":
 				output.WriteString(o.Text)

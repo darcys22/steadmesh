@@ -28,6 +28,9 @@ func TestMaterializePortableNativeSnapshot(t *testing.T) {
 	if err != nil || !strings.Contains(string(got), NativeSkillName(b.Ref)) || !strings.Contains(string(got), "Use the helper") {
 		t.Fatalf("content: %s %v", got, err)
 	}
+	if !strings.Contains(string(got), `"repository":"owner/repo"`) || !strings.Contains(string(got), `"revision":"`+b.Source.Ref+`"`) {
+		t.Fatalf("missing platform-selected skill source: %s", got)
+	}
 	info, err := os.Stat(filepath.Join(s.SkillDirs[0], "scripts/read.py"))
 	if err != nil || info.Mode().Perm() != 0600 {
 		t.Fatalf("script permission: %v %v", info, err)

@@ -33,6 +33,9 @@ seccompProfile:
 {{- if or (lt $port 1024) (gt $port 65535) (eq $port 8080) -}}
 {{- fail "representativeGateway.port must be between 1024 and 65535 and cannot use the internal platform port 8080" -}}
 {{- end -}}
+{{- if eq $port (int .Values.platform.metricsPort) -}}
+{{- fail "representativeGateway.port must differ from platform.metricsPort" -}}
+{{- end -}}
 {{- if $gateway.ingress.enabled -}}
 {{- $_ := required "representativeGateway.ingress.host is required when ingress.enabled" $gateway.ingress.host -}}
 {{- $_ := required "representativeGateway.ingress.tlsSecretName is required when ingress.enabled; HTTPS is mandatory" $gateway.ingress.tlsSecretName -}}

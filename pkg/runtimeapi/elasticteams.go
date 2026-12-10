@@ -2,6 +2,7 @@ package runtimeapi
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -37,6 +38,7 @@ func ValidateElasticTeam(req *ElasticTeamRequest) error {
 	if len(req.Workers) < 1 || len(req.Workers) > 32 {
 		return fmt.Errorf("workers must contain 1 to 32 members")
 	}
+	req.Workers = slices.Clone(req.Workers)
 	seen := map[string]bool{}
 	for i := range req.Workers {
 		w := &req.Workers[i]
@@ -59,6 +61,10 @@ func ValidateElasticTeam(req *ElasticTeamRequest) error {
 		if err := ValidateTaskRun(&task); err != nil {
 			return fmt.Errorf("worker %s: %w", w.Name, err)
 		}
+		// Commit the tool intersection before hashing the team request.
+		// Otherwise omitted and explicitly empty tool arrays hash identically
+		// even when the latter disables an explicit policy's tools.
+		w.Task.ToolNames, w.Task.ExecutionPolicy = task.ToolNames, task.ExecutionPolicy
 	}
 	return nil
 }

@@ -4,9 +4,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"path"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/darcys22/steadmesh/pkg/spec"
 )
 
 const (
@@ -36,6 +39,7 @@ type TaskFile struct {
 // TaskRunRequest cannot select a new model, identity, runtime or credential.
 // ToolNames narrows existing read-only memory grants; omitted means none.
 type TaskRunRequest struct {
+	ExecutionPolicy *TaskExecutionPolicy `json:"execution_policy,omitempty"`
 	// Template is server-assigned for an admitted elastic team member.
 	Template       string     `json:"template,omitempty"`
 	RequestID      string     `json:"request_id"`
@@ -60,20 +64,21 @@ type TaskRunResult struct {
 // TaskRun is durable after its disposable runtime has been removed. Technical
 // completion is not approval of the agent's output or permission to apply it.
 type TaskRun struct {
-	ID                string         `json:"id"`
-	ParentSeatID      string         `json:"parent_seat_id"`
-	ParentExecutionID string         `json:"parent_execution_id"`
-	ParentGeneration  int64          `json:"parent_generation"`
-	ConfigRevision    string         `json:"config_revision"`
-	ServiceAccount    string         `json:"service_account"`
-	PodUID            string         `json:"pod_uid,omitempty"`
-	State             string         `json:"state"`
-	Request           TaskRunRequest `json:"request"`
-	Result            *TaskRunResult `json:"result,omitempty"`
-	CreatedAt         time.Time      `json:"created_at"`
-	Deadline          time.Time      `json:"deadline"`
-	FinishedAt        *time.Time     `json:"finished_at,omitempty"`
-	CleanedAt         *time.Time     `json:"cleaned_at,omitempty"`
+	ExecutionPolicySHA256 string         `json:"execution_policy_sha256,omitempty"`
+	ID                    string         `json:"id"`
+	ParentSeatID          string         `json:"parent_seat_id"`
+	ParentExecutionID     string         `json:"parent_execution_id"`
+	ParentGeneration      int64          `json:"parent_generation"`
+	ConfigRevision        string         `json:"config_revision"`
+	ServiceAccount        string         `json:"service_account"`
+	PodUID                string         `json:"pod_uid,omitempty"`
+	State                 string         `json:"state"`
+	Request               TaskRunRequest `json:"request"`
+	Result                *TaskRunResult `json:"result,omitempty"`
+	CreatedAt             time.Time      `json:"created_at"`
+	Deadline              time.Time      `json:"deadline"`
+	FinishedAt            *time.Time     `json:"finished_at,omitempty"`
+	CleanedAt             *time.Time     `json:"cleaned_at,omitempty"`
 	// LaunchStartedAt is a durable, one-shot create fence. An unresolved launch
 	// retains capacity indefinitely; it must never be reclaimed by a lease TTL.
 	LaunchStartedAt  *time.Time `json:"launch_started_at,omitempty"`
@@ -149,11 +154,21 @@ func ValidateTaskRun(req *TaskRunRequest) error {
 		return fmt.Errorf("too many tools")
 	}
 	for _, n := range req.ToolNames {
-		switch n {
-		case "memory.stores", "memory.list", "memory.read", "memory.search", "memory.history", "work.get", "work.list":
-		default:
+		if !spec.DelegableWorkerTool(n) {
 			return fmt.Errorf("tool %q is not delegable", n)
 		}
+	}
+	if p := req.ExecutionPolicy; p != nil {
+		if err := p.Validate(); err != nil {
+			return err
+		}
+		policy := p.canonical()
+		// Commit the intersection into both representations. An explicit empty
+		// selection must stay empty across omitted JSON arrays and retries.
+		req.ToolNames = req.DelegatedTools()
+		policy.ToolNames = slices.Sorted(slices.Values(req.ToolNames))
+		req.ToolNames = slices.Clone(policy.ToolNames)
+		req.ExecutionPolicy = &policy
 	}
 	if err := ValidateTaskFiles(req.InputFiles); err != nil {
 		return err

@@ -256,7 +256,11 @@ func (b *Backend) Ensure(ctx context.Context, s *seatruntime.Seat, replicas int3
 	if err := b.apply(ctx, RenderNetworkPolicy(s, b.o)); err != nil {
 		return nil, fmt.Errorf("apply network policy: %w", err)
 	}
-	sts, err := RenderStatefulSet(s, b.o, replicas)
+	o, err := b.WorkloadOptions(ctx, s)
+	if err != nil {
+		return nil, err
+	}
+	sts, err := RenderStatefulSet(s, o, replicas)
 	if err != nil {
 		return nil, err
 	}

@@ -97,7 +97,8 @@ func externalRepresentative(ctx context.Context, tx pgx.Tx, p ExternalPrincipal,
 	}
 	var id string
 	err := tx.QueryRow(ctx, `SELECT id FROM seats WHERE organization_id = $1 AND key = $2
-        AND retired_at IS NULL AND retiring_at IS NULL AND manifest->>'is_representative' = 'true'`+lock,
+        AND retired_at IS NULL AND retiring_at IS NULL AND manifest->>'is_representative' = 'true'
+        AND COALESCE(manifest->>'flow_compartment', '') = ''`+lock,
 		p.OrganizationID, p.RepresentativeSeatKey).Scan(&id)
 	return id, notFound(err)
 }

@@ -63,9 +63,19 @@ func (b *Backend) VerifyEnforcement(ctx context.Context, p seatruntime.Enforceme
 		}
 		return seatruntime.ProbeResult{}, err
 	}
-	want := RenderProbePod(p, b.o)
+	o, err := b.WorkloadOptions(ctx, p.Seat)
+	if err != nil {
+		return seatruntime.ProbeResult{}, err
+	}
+	if p.Seat.Manifest.FlowCompartment != "" {
+		// A missing DNS answer must not be mistaken for blocked TCP egress.
+		if err := o.pinEndpoint(ctx, o.NetprobeDeniedURL); err != nil {
+			return seatruntime.ProbeResult{}, err
+		}
+	}
+	want := RenderProbePod(p, o)
 	var pod corev1.Pod
-	err := b.c.Get(ctx, client.ObjectKeyFromObject(want), &pod)
+	err = b.c.Get(ctx, client.ObjectKeyFromObject(want), &pod)
 	if apierrors.IsNotFound(err) {
 		if err := b.c.Create(ctx, want, client.FieldOwner(b.o.FieldOwner)); err != nil && !apierrors.IsAlreadyExists(err) {
 			return seatruntime.ProbeResult{}, err

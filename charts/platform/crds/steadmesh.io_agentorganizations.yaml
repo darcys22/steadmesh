@@ -193,6 +193,18 @@ spec:
                       description: Adapter is slack, linear, anthropic, openai, model
                         or fake-* in tests.
                       type: string
+                    approval_operations:
+                      description: ApprovalOperations require an exact, single-use
+                        human approval at the connector gateway.
+                      items:
+                        type: string
+                      type: array
+                    approval_reviewers:
+                      description: ApprovalReviewers are Kubernetes-authenticated
+                        human usernames allowed to review these actions.
+                      items:
+                        type: string
+                      type: array
                     config:
                       additionalProperties:
                         type: string
@@ -408,6 +420,22 @@ spec:
                               items:
                                 type: string
                               type: array
+                            worker_policy:
+                              description: |-
+                                WorkerPolicy limits every disposable worker launched by this seat.
+                                An explicit empty policy permits no platform tools or memory stores.
+                              properties:
+                                memory_stores:
+                                  items:
+                                    type: string
+                                  maxItems: 64
+                                  type: array
+                                tool_names:
+                                  items:
+                                    type: string
+                                  maxItems: 7
+                                  type: array
+                              type: object
                             workspace:
                               properties:
                                 persistent:
@@ -478,6 +506,13 @@ spec:
                   required:
                   - backend
                   type: object
+                type: object
+              flow_compartments:
+                additionalProperties:
+                  type: string
+                description: |-
+                  FlowCompartments assigns confidentiality compartments to stable seat, team,
+                  memory, workspace, binding and connection resource keys.
                 type: object
               grants:
                 additionalProperties:
@@ -760,6 +795,22 @@ spec:
                       items:
                         type: string
                       type: array
+                    worker_policy:
+                      description: |-
+                        WorkerPolicy limits every disposable worker launched by this seat.
+                        An explicit empty policy permits no platform tools or memory stores.
+                      properties:
+                        memory_stores:
+                          items:
+                            type: string
+                          maxItems: 64
+                          type: array
+                        tool_names:
+                          items:
+                            type: string
+                          maxItems: 7
+                          type: array
+                      type: object
                     workspace:
                       properties:
                         persistent:
@@ -1059,6 +1110,22 @@ spec:
                                     items:
                                       type: string
                                     type: array
+                                  worker_policy:
+                                    description: |-
+                                      WorkerPolicy limits every disposable worker launched by this seat.
+                                      An explicit empty policy permits no platform tools or memory stores.
+                                    properties:
+                                      memory_stores:
+                                        items:
+                                          type: string
+                                        maxItems: 64
+                                        type: array
+                                      tool_names:
+                                        items:
+                                          type: string
+                                        maxItems: 7
+                                        type: array
+                                    type: object
                                   workspace:
                                     properties:
                                       persistent:

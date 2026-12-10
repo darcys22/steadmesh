@@ -92,6 +92,8 @@ type RouteEdge struct {
 
 // SeatManifest is the effective configuration of one seat.
 type SeatManifest struct {
+	WorkerPolicy    *spec.WorkerPolicy `json:"worker_policy,omitempty"`
+	FlowCompartment string             `json:"flow_compartment,omitempty"`
 	// PoolTeam is runtime provenance, never a declarative seat membership field.
 	PoolTeam         string                `json:"pool_team,omitempty"`
 	Key              string                `json:"key"`
@@ -186,6 +188,8 @@ func (c *compiler) run() *Manifest {
 	c.applyGrants(&out, seats)
 	c.applyRoutes(&out, seats)
 	c.applyBindings(&out, seats)
+	_, flowErrors := CheckFlowCompartments(&out, seats)
+	c.errs = append(c.errs, flowErrors...)
 	if len(c.errs) > 0 {
 		return nil
 	}
@@ -778,6 +782,7 @@ func (c *compiler) checkConnections(o *spec.OrganizationSpec) {
 		} else if !secretRefRe.MatchString(conn.SecretRef) {
 			c.errf(path+".secret_ref", "must be vault:<path> or k8s:<secret-name>; raw credentials are never accepted")
 		}
+		c.checkApprovalPolicy(o, k, conn, info)
 		c.checkModelEndpoint(path, conn, info)
 		switch conn.Ownership {
 		case "external":
@@ -814,6 +819,16 @@ func (c *compiler) checkSeats(o *spec.OrganizationSpec) {
 	for _, k := range sortedKeys(o.Seats) {
 		s := o.Seats[k]
 		path := "seats." + k
+		if p := s.WorkerPolicy; p != nil {
+			if err := p.Validate(); err != nil {
+				c.errf(path+".worker_policy", "%s", err)
+			}
+			for _, name := range p.MemoryStores {
+				if _, exists := o.MemoryStores[name]; !exists {
+					c.errf(path+".worker_policy.memory_stores", "unknown memory store %q", name)
+				}
+			}
+		}
 		if !strings.HasPrefix(s.RoleRef, "role:") {
 			c.checkInstructionRef(path+".role_ref", s.RoleRef)
 		}
@@ -926,6 +941,7 @@ func (c *compiler) checkAccess(o *spec.OrganizationSpec) {
 func (c *compiler) seatManifest(o *spec.OrganizationSpec, k string) SeatManifest {
 	s := o.Seats[k]
 	sm := SeatManifest{
+		FlowCompartment:  o.FlowCompartments["seat:"+k],
 		Key:              k,
 		DisplayName:      s.DisplayName,
 		RoleRef:          s.RoleRef,
@@ -941,6 +957,7 @@ func (c *compiler) seatManifest(o *spec.OrganizationSpec, k string) SeatManifest
 		Workspace:        *s.Workspace,
 		AdoptFrom:        s.AdoptFrom,
 		Skills:           s.Skills.DeepCopy(),
+		WorkerPolicy:     s.WorkerPolicy,
 	}
 	if s.Skills != nil {
 		sm.SkillMarketplaces = make(map[string]spec.SkillMarketplace, len(s.Skills.Marketplaces))

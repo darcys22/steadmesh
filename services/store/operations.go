@@ -22,6 +22,9 @@ const (
 
 // NewOperation is a connector side effect about to be attempted.
 type NewOperation struct {
+	WorkerID       string
+	PolicyRevision int64
+	Arguments      json.RawMessage
 	OrganizationID string
 	SeatID         string
 	ExecutionID    string
@@ -49,14 +52,43 @@ func scanOperation(row pgx.Row) (*runtimeapi.Operation, error) {
 	return op, nil
 }
 
+// recordedSeatOperation reads only receipts within the caller's stable-seat authority.
+func recordedSeatOperation(ctx context.Context, tx pgx.Tx, in NewOperation) (*runtimeapi.Operation, error) {
+	return scanOperation(tx.QueryRow(ctx, `SELECT `+operationColumns+` FROM connector_operations
+			WHERE organization_id = $1 AND connection = $2 AND idempotency_key = $3
+			  AND seat_id = $4 AND operation = $5 AND target = $6 AND request_hash = $7`,
+		in.OrganizationID, in.Connection, in.IdempotencyKey, in.SeatID, in.Operation, in.Target, in.RequestHash))
+}
+
 // BeginOperation records a pending operation before its side effect, in a
 // fenced transaction. A reused idempotency key returns the existing operation
 // with created=false only for the same stable seat, operation, resolved target
 // and request hash. Other reuse is a conflict and must not disclose the record.
 func (s *Store) BeginOperation(ctx context.Context, f Fence, in NewOperation) (op *runtimeapi.Operation, created bool, err error) {
+	var pending *ApprovalNeeded
 	err = s.inTx(ctx, func(tx pgx.Tx) error {
+		policy, err := lockConnectorPolicy(ctx, tx, f, in)
+		if err != nil {
+			return err
+		}
 		if err := checkFence(ctx, tx, f); err != nil {
 			return err
+		}
+		var approvalID string
+		if policy.required {
+			// A receipt is already durable and entails no new side effect. Honor
+			// the ordinary idempotent retry even when the execution has changed.
+			op, err = recordedSeatOperation(ctx, tx, in)
+			if err == nil {
+				return nil
+			}
+			if !errors.Is(err, ErrNotFound) {
+				return err
+			}
+			approvalID, pending, err = admitConnectorAction(ctx, tx, f, in, policy)
+			if err != nil || pending != nil {
+				return err
+			}
 		}
 		id := uuid.NewString()
 		tag, err := tx.Exec(ctx, `INSERT INTO connector_operations (id, organization_id, seat_id, execution_id, lease_generation,
@@ -69,17 +101,20 @@ func (s *Store) BeginOperation(ctx context.Context, f Fence, in NewOperation) (o
 			return err
 		}
 		created = tag.RowsAffected() == 1
-		op, err = scanOperation(tx.QueryRow(ctx, `SELECT `+operationColumns+` FROM connector_operations
-			WHERE organization_id = $1 AND connection = $2 AND idempotency_key = $3
-			  AND seat_id = $4 AND operation = $5 AND target = $6 AND request_hash = $7`,
-			in.OrganizationID, in.Connection, in.IdempotencyKey, in.SeatID, in.Operation, in.Target, in.RequestHash))
+		op, err = recordedSeatOperation(ctx, tx, in)
 		if errors.Is(err, ErrNotFound) {
 			return ErrConflict
+		}
+		if err == nil && approvalID != "" {
+			err = consumeConnectorApproval(ctx, tx, approvalID, op.ID, created)
 		}
 		return err
 	})
 	if err != nil {
 		return nil, false, err
+	}
+	if pending != nil {
+		return nil, false, pending
 	}
 	return op, created, err
 }

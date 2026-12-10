@@ -703,16 +703,15 @@ func (a *Adapter) Stop(ctx context.Context) error {
 // ---- turns --------------------------------------------------------------------
 
 func (a *Adapter) prompt(d harnesses.Delivery, recovery *harnesses.ResumeResult) string {
-	var sb strings.Builder
+	rec := a.env.Bootstrap.Recovery
+	var note string
 	if recovery != nil {
-		sb.WriteString("<recovery>\n" + recovery.Note + "\n")
+		note = recovery.Note
 		if a.handoff != nil {
-			sb.WriteString(harnesses.RenderHandoff(*a.handoff))
+			rec.Handoff = a.handoff
 		}
-		sb.WriteString("Use memory.search, messages.history and operations.get to rebuild context before acting.\n</recovery>\n\n")
 	}
-	sb.WriteString(harnesses.RenderEnvelope(d))
-	return sb.String()
+	return harnesses.RenderRecovery(rec, note) + harnesses.RenderEnvelope(d)
 }
 
 // event is the subset of Pi events the adapter reads (CONTRACT.md §2).

@@ -293,6 +293,7 @@ Optional:
 - `culture_refs` (List of String) Ordered organisation culture instruction references (configmap:<name>/<key>#sha256:<digest>).
 - `elastic_teams` (Attributes) Bounded temporary workers for selected seats. Requires positive organization and execution output-token budgets. Workers inherit requester model/runtime authorization and cannot launch nested workers. (see [below for nested schema](#nestedatt--spec--elastic_teams))
 - `execution_profiles` (Attributes Map) Execution profiles. Keyed by stable key. (see [below for nested schema](#nestedatt--spec--execution_profiles))
+- `flow_compartments` (Map of String) Immutable confidentiality compartments keyed by seat:, team:, memory:, workspace:, binding:, or connection:. Unassigned resources share the default compartment. Data paths must stay within one compartment.
 - `grants` (Attributes Map) Access grants. Keyed by stable key. (see [below for nested schema](#nestedatt--spec--grants))
 - `harness_profiles` (Attributes Map) Harness profiles. Keyed by stable key. (see [below for nested schema](#nestedatt--spec--harness_profiles))
 - `memory_stores` (Attributes Map) Memory stores. Keyed by stable key. (see [below for nested schema](#nestedatt--spec--memory_stores))
@@ -411,6 +412,8 @@ Required:
 Optional:
 
 - `account_id` (String) Authorised account or workspace identity.
+- `approval_operations` (List of String) Exact connector write operations requiring a single-use approval.
+- `approval_reviewers` (List of String) Kubernetes-authenticated human usernames allowed to review these actions.
 - `config` (Map of String) Adapter configuration, e.g. team_id for linear.
 - `endpoint_ref` (String) Base URL override (fakes, self-hosted). For model connections, the API base, usually ending in /v1.
 - `model` (Attributes) What a model connection serves. Defaults for anthropic and openai; the model adapter must declare its APIs. Claims are verified at readiness. (see [below for nested schema](#nestedatt--spec--connections--model))
@@ -491,6 +494,7 @@ Optional:
 - `personal_memory` (String) Personal memory store key.
 - `skills` (Attributes) Marketplace skills for Claude Code, Codex and Pi. Omitted means disabled. Only selected skill files are loaded, never plugin hooks, commands, agents or MCP servers; skills grant no additional access. (see [below for nested schema](#nestedatt--spec--elastic_teams--templates--seat--skills))
 - `teams` (List of String) Ordered team memberships.
+- `worker_policy` (Attributes) Ceiling for every disposable worker launched by this seat. An empty object denies all worker tools and memory stores. (see [below for nested schema](#nestedatt--spec--elastic_teams--templates--seat--worker_policy))
 - `workspace` (Attributes) Workspace binding. (see [below for nested schema](#nestedatt--spec--elastic_teams--templates--seat--workspace))
 
 <a id="nestedatt--spec--elastic_teams--templates--seat--skills"></a>
@@ -515,6 +519,15 @@ Required:
 - `plugin` (String) Plugin identifier in that marketplace: lowercase letters, digits, underscores or hyphens; 1–128 characters, starting with a letter or digit.
 - `skill` (String) Individual skill identifier inside the plugin: lowercase letters, digits, underscores or hyphens; 1–128 characters, starting with a letter or digit.
 
+
+
+<a id="nestedatt--spec--elastic_teams--templates--seat--worker_policy"></a>
+### Nested Schema for `spec.elastic_teams.templates.seat.worker_policy`
+
+Optional:
+
+- `memory_stores` (List of String) Exact memory store keys this seat may delegate.
+- `tool_names` (List of String) Exact read-only tool names this seat may delegate.
 
 
 <a id="nestedatt--spec--elastic_teams--templates--seat--workspace"></a>
@@ -670,6 +683,7 @@ Optional:
 - `personal_memory` (String) Personal memory store key.
 - `skills` (Attributes) Marketplace skills for Claude Code, Codex and Pi. Omitted means disabled. Only selected skill files are loaded, never plugin hooks, commands, agents or MCP servers; skills grant no additional access. (see [below for nested schema](#nestedatt--spec--seats--skills))
 - `teams` (List of String) Ordered team memberships.
+- `worker_policy` (Attributes) Ceiling for every disposable worker launched by this seat. An empty object denies all worker tools and memory stores. (see [below for nested schema](#nestedatt--spec--seats--worker_policy))
 - `workspace` (Attributes) Workspace binding. (see [below for nested schema](#nestedatt--spec--seats--workspace))
 
 <a id="nestedatt--spec--seats--skills"></a>
@@ -694,6 +708,15 @@ Required:
 - `plugin` (String) Plugin identifier in that marketplace: lowercase letters, digits, underscores or hyphens; 1–128 characters, starting with a letter or digit.
 - `skill` (String) Individual skill identifier inside the plugin: lowercase letters, digits, underscores or hyphens; 1–128 characters, starting with a letter or digit.
 
+
+
+<a id="nestedatt--spec--seats--worker_policy"></a>
+### Nested Schema for `spec.seats.worker_policy`
+
+Optional:
+
+- `memory_stores` (List of String) Exact memory store keys this seat may delegate.
+- `tool_names` (List of String) Exact read-only tool names this seat may delegate.
 
 
 <a id="nestedatt--spec--seats--workspace"></a>
@@ -828,6 +851,7 @@ Optional:
 - `personal_memory` (String) Personal memory store key.
 - `skills` (Attributes) Marketplace skills for Claude Code, Codex and Pi. Omitted means disabled. Only selected skill files are loaded, never plugin hooks, commands, agents or MCP servers; skills grant no additional access. (see [below for nested schema](#nestedatt--spec--teams--pool--templates--seat--skills))
 - `teams` (List of String) Ordered team memberships.
+- `worker_policy` (Attributes) Ceiling for every disposable worker launched by this seat. An empty object denies all worker tools and memory stores. (see [below for nested schema](#nestedatt--spec--teams--pool--templates--seat--worker_policy))
 - `workspace` (Attributes) Workspace binding. (see [below for nested schema](#nestedatt--spec--teams--pool--templates--seat--workspace))
 
 <a id="nestedatt--spec--teams--pool--templates--seat--skills"></a>
@@ -852,6 +876,15 @@ Required:
 - `plugin` (String) Plugin identifier in that marketplace: lowercase letters, digits, underscores or hyphens; 1–128 characters, starting with a letter or digit.
 - `skill` (String) Individual skill identifier inside the plugin: lowercase letters, digits, underscores or hyphens; 1–128 characters, starting with a letter or digit.
 
+
+
+<a id="nestedatt--spec--teams--pool--templates--seat--worker_policy"></a>
+### Nested Schema for `spec.teams.pool.templates.seat.worker_policy`
+
+Optional:
+
+- `memory_stores` (List of String) Exact memory store keys this seat may delegate.
+- `tool_names` (List of String) Exact read-only tool names this seat may delegate.
 
 
 <a id="nestedatt--spec--teams--pool--templates--seat--workspace"></a>

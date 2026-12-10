@@ -51,11 +51,11 @@ func envDuration(key string, def time.Duration) time.Duration {
 }
 
 type config struct {
-	credentialLedgerKey                                                     string
-	representativeConfigFile, representativeListenAddr                      string
-	databaseURL, listenAddr, controllerUser, consoleUser, secretsNamespace  string
-	vaultAddr, vaultRole, vaultMount, vaultJWT                              string
-	credentialRefresh, credentialGrace, credentialMaxStale, retirementGrace time.Duration
+	credentialLedgerKey                                                                       string
+	representativeConfigFile, representativeListenAddr                                        string
+	databaseURL, listenAddr, metricsListenAddr, controllerUser, consoleUser, secretsNamespace string
+	vaultAddr, vaultRole, vaultMount, vaultJWT                                                string
+	credentialRefresh, credentialGrace, credentialMaxStale, retirementGrace                   time.Duration
 }
 
 func main() {
@@ -65,7 +65,8 @@ func main() {
 	flag.StringVar(&c.representativeConfigFile, "representative-config-file", env("REPRESENTATIVE_CONFIG_FILE", ""), "projected Secret JSON file; empty disables the external MCP listener")
 	flag.StringVar(&c.representativeListenAddr, "representative-listen-addr", env("REPRESENTATIVE_LISTEN_ADDR", ":8082"), "dedicated external representative MCP listener address")
 	flag.StringVar(&c.databaseURL, "database-url", env("DATABASE_URL", ""), "Postgres connection string")
-	flag.StringVar(&c.listenAddr, "listen-addr", env("LISTEN_ADDR", ":8080"), "address for the API, /healthz, /readyz and /metrics")
+	flag.StringVar(&c.listenAddr, "listen-addr", env("LISTEN_ADDR", ":8080"), "address for the API, /healthz and /readyz")
+	flag.StringVar(&c.metricsListenAddr, "metrics-listen-addr", env("METRICS_LISTEN_ADDR", ":9090"), "dedicated Prometheus scrape address (empty disables scraping)")
 	flag.StringVar(&c.controllerUser, "controller-username", env("CONTROLLER_USERNAME", "system:serviceaccount:steadmesh-system:steadmesh-controller"),
 		"the only identity accepted on /internal/v1")
 	flag.StringVar(&c.consoleUser, "console-username", env("CONSOLE_USERNAME", ""),
@@ -120,9 +121,12 @@ func run(c config, log *slog.Logger) error {
 		if err != nil {
 			return fmt.Errorf("representative gateway configuration: %w", err)
 		}
-		if c.representativeListenAddr == "" || c.representativeListenAddr == c.listenAddr {
+		if c.representativeListenAddr == "" || c.representativeListenAddr == c.listenAddr || c.representativeListenAddr == c.metricsListenAddr {
 			return errors.New("representative gateway requires a separate listener")
 		}
+	}
+	if c.metricsListenAddr != "" && c.metricsListenAddr == c.listenAddr {
+		return errors.New("metrics requires a separate listener")
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
@@ -197,6 +201,9 @@ func run(c config, log *slog.Logger) error {
 	}
 	srv := &http.Server{Addr: c.listenAddr, Handler: p.Handler, ReadHeaderTimeout: 10 * time.Second}
 	servers := []*http.Server{srv}
+	if c.metricsListenAddr != "" {
+		servers = append(servers, &http.Server{Addr: c.metricsListenAddr, Handler: p.MetricsHandler, ReadHeaderTimeout: 5 * time.Second})
+	}
 	if externalAuth != nil {
 		servers = append(servers, &http.Server{Addr: c.representativeListenAddr, Handler: representative.New(st, externalAuth), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 20 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16 << 10})
 	}
@@ -204,7 +211,7 @@ func run(c config, log *slog.Logger) error {
 	for _, server := range servers {
 		go func() { errc <- server.ListenAndServe() }()
 	}
-	log.Info("platform listening", "addr", c.listenAddr)
+	log.Info("platform listening", "addr", c.listenAddr, "metrics_addr", c.metricsListenAddr)
 
 	select {
 	case err = <-errc:

@@ -25,10 +25,13 @@ class RepresentativeGatewayChartTest(unittest.TestCase):
         if cls.helm is None:
             raise RuntimeError("Helm is required for chart render tests (set HELM or PATH)")
 
-    def render(self, gateway=None, error=None):
+    def render(self, gateway=None, error=None, platform=None):
         with tempfile.TemporaryDirectory() as directory:
             values = Path(directory) / "values.json"
-            values.write_text(json.dumps({"representativeGateway": gateway} if gateway is not None else {}))
+            config = {"representativeGateway": gateway} if gateway is not None else {}
+            if platform is not None:
+                config["platform"] = platform
+            values.write_text(json.dumps(config))
             result = subprocess.run(
                 [self.helm, "template", "test", str(CHART), "--namespace", "test-system", "-f", str(values)],
                 text=True, capture_output=True, check=False,
@@ -112,6 +115,16 @@ class RepresentativeGatewayChartTest(unittest.TestCase):
         for port in [8080, 0, -1, 80, 65536, 8082.5, "bad", "8080:8082"]:
             with self.subTest(port=port):
                 self.render(self.enabled(port=port), error="representativeGateway.port")
+
+    def test_metrics_and_api_have_separate_ports(self):
+        rendered = self.render(self.enabled(), platform={"metricsPort": 9190})
+        service = self.resource(rendered, "Service", "steadmesh-platform")
+        deployment = self.resource(rendered, "Deployment", "steadmesh-platform")
+        self.assertIn("port: 9190", service)
+        self.assertIn("targetPort: metrics", service)
+        self.assertIn('value: ":9190"', deployment)
+        self.render(platform={"metricsPort": 8080}, error="platform.metricsPort")
+        self.render(self.enabled(port=9190), platform={"metricsPort": 9190}, error="representativeGateway.port")
 
     def test_enable_flags_must_be_booleans(self):
         self.render({"enabled": "false"}, error="representativeGateway.enabled")

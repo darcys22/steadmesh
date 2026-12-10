@@ -13,7 +13,7 @@ func (s *server) createElasticTeam(w http.ResponseWriter, r *http.Request, q *se
 		return
 	}
 	var req runtimeapi.ElasticTeamRequest
-	if !decodeBody(w, r, &req) {
+	if !decodeWorkerAdmission(w, r, expandTeamSchema, &req) {
 		return
 	}
 	team, err := s.Store.CreateElasticTeam(r.Context(), f, q.execution, req)

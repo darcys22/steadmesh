@@ -41,6 +41,7 @@ const (
 type env struct {
 	t       *testing.T
 	srv     *httptest.Server
+	scrape  http.Handler
 	auth    *auth.Fake
 	comm    *fakeconn.Comm
 	tracker *fakeconn.Tracker
@@ -88,6 +89,7 @@ func newEnvWith(t *testing.T, console bool, opts func(*platform.Options)) *env {
 		t.Fatal(err)
 	}
 	e.srv = httptest.NewServer(p.Handler)
+	e.scrape = p.MetricsHandler
 	t.Cleanup(func() {
 		e.srv.Close()
 		cancel()
@@ -238,8 +240,18 @@ func TestAuthenticationBoundaries(t *testing.T) {
 	if code, _ := e.request("GET", "/readyz", "", nil, nil); code != http.StatusOK {
 		t.Fatal("readyz")
 	}
-	if code, b := e.request("GET", "/metrics", "", nil, nil); code != http.StatusOK || !strings.Contains(string(b), "steadmesh_http_requests_total") {
-		t.Fatalf("metrics: %d", code)
+	if code, _ := e.request("GET", "/metrics", "", nil, nil); code != http.StatusNotFound {
+		t.Fatalf("metrics on runtime API: %d", code)
+	}
+	scrape := httptest.NewRecorder()
+	e.scrape.ServeHTTP(scrape, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	if scrape.Code != http.StatusOK || !strings.Contains(scrape.Body.String(), "steadmesh_http_requests_total") {
+		t.Fatalf("metrics listener: %d", scrape.Code)
+	}
+	runtime := httptest.NewRecorder()
+	e.scrape.ServeHTTP(runtime, httptest.NewRequest(http.MethodGet, runtimeapi.PathSelf, nil))
+	if runtime.Code != http.StatusNotFound {
+		t.Fatalf("runtime API on metrics listener: %d", runtime.Code)
 	}
 }
 
