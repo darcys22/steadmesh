@@ -32,42 +32,30 @@ An admission is **not** proof of successful execution or authorization of a
 specific target: downstream policy and fencing may still deny it. Logs are
 operational telemetry, not a tamper-proof audit ledger.
 
-## Threat model and limits
+## Disposable worker permissions
 
-A compromised model can still choose any operation within its legitimate
-authority, including writing misleading content or transferring private data
-to an already-authorized destination. Input schemas prevent ambiguous or
-malformed requests, not harmful intent. No claim is made that labels in prompts
-provide provable instruction/data separation, or that platform admission
-covers arbitrary shell commands. The sandbox and direct credential delivery
-are separate trust boundaries.
+A seat's optional `worker_policy` sets an operator-owned ceiling for its disposable workers. A task may request a narrower `execution_policy`. Both accept `tool_names` and `memory_stores`. An explicit empty policy grants zero delegated tools and stores. Omitting both policies preserves the existing worker defaults. The selected tools must also fit the platform's read-only worker surface and the parent seat's grants.
 
-## Next security layers
+Admission records the effective policy digest with the run. The platform authenticates the worker pod on claim and checks its authority on subsequent requests. A revised seat configuration revokes workers started under the previous revision. The worker's configured primary model is a separate capability.
 
-1. **Execution-scoped authority.** An operator-approved task policy should
-   restrict (never expand) the committed seat manifest. Bind it to
-   authenticated execution and lease identity, persist the policy hash, and
-   intersect independently scoped grants at every boundary. Apply the same
-   restriction to child tasks, credential issuance and network access; deny
-   delegation that widens authority. Do not let an LLM approve its own policy.
-2. **Information flow.** Define operator-owned source and destination labels.
-   Track a conservative execution-level union of labels when sensitive data
-   is exposed; deny writes to sinks whose policy does not accept every label.
-   Include memory, messages, connector results, workspace, persisted sessions
-   and model endpoints. Enforce before release, including direct sandbox
-   egress; prohibit unlabeled bypasses. Label persistence across resumes and
-   delegation is necessary. Declassification must be a separately authorized
-   action, not a model assertion.
-3. **Action-specific approvals.** Bind approvals to the exact operation,
-   canonical arguments, target, identity, policy revision and expiry.
-   Consume approval atomically with effect admission; changing arguments or
-   revoking policy invalidates it. Retain existing idempotency semantics.
-4. **Instruction provenance.** Keep operator instructions, human requests,
-   agent messages and external content attributed by trusted ingress.
-   Provenance is useful to enforcement but is not proof that a transformer
-   will ignore malicious text. Treat model-based detectors as supplementary.
+To derive a scope from a reviewable instruction such as “Read records in engineering”, follow the [task policy proposal walkthrough](task-policy-proposals.md). Verification binds the instruction, seat identity and live configuration revision before emitting a task or seat policy.
 
-The first change hardens the existing tool reference-monitor boundary. The
-remaining layers are proposed, not implemented by this change. They require
-cross-boundary enforcement and adversarial integration tests before claiming
-end-to-end guarantees.
+## Information flow compartments
+
+Operators can assign a confidentiality compartment to seats, teams, memory stores, shared workspaces, connections and channel bindings in the organisation's `flow_compartments` map. Keys take the form `seat:reviewer` or `memory:engineering`. Omitted resources belong to the default compartment. The compiler checks the resolved graph, including inherited team grants, message routes, model connections and startup fallbacks. A classified seat can only reach resources in its compartment through the supported channels.
+
+The platform pins classifications across revisions and retirement. Existing identities begin in the default compartment on upgrade. Provision new identities and storage to introduce a compartment for an existing deployment. Cross-compartment transfers require a separate operator process. This release treats an entire seat and its retained state as belonging to one compartment. It does not track individual documents or words as they move through a model.
+
+Classified workloads rely on Kubernetes network policy enforcement. The controller resolves the platform endpoint for these pods. The cluster must also restrict node-local services. Direct browser and network egress and sandbox-delivered connector credentials are incompatible with a classified seat. Operators must also segregate the underlying provider accounts, workspaces and credentials and control administrator access to the cluster and database. See the [compartment configuration and adoption guide](information-flow.md).
+
+## Connector approvals
+
+Operators can require a named reviewer for selected tracker and code-host gateway writes. The reviewer can inspect the resolved action in `orgctl approvals`. Approval binds the action's arguments, target, request identity, policy and execution and expires. The gateway rechecks authority and consumes the approval as it admits the connector effect. An exact completed retry can return the existing receipt. See the [connector approval workflow](connector-approvals.md).
+
+## Instruction provenance
+
+The harness receives operator instructions through its trusted bootstrap. Inbound deliveries carry their platform-assigned origin and sender. Agent-authored recovery text is presented as turn content, and tool results and marketplace skills retain source context. These distinctions help the model interpret an instruction. The platform still checks each requested action, including actions a model chooses after reading untrusted content.
+
+## Trust assumptions
+
+A compromised model can choose any action allowed by its effective permissions. These controls limit the resources and destinations that action can reach. The platform, deployment operators, Kubernetes control plane and configured external services remain trusted for the data they handle. The approval and compartment controls apply to the documented Steadmesh paths. External applications, provider retention, and administrator exports need their own controls.

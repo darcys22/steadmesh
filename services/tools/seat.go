@@ -222,8 +222,16 @@ func (r *Registry) invoke(ctx context.Context, c *Call) (any, error) {
 	if len(a.IdempotencyKey) > 200 {
 		return nil, toolErr("invalid", "idempotency_key exceeds 200 bytes")
 	}
-	op, err := r.d.Gateway.Invoke(ctx, gateway.Request{Seat: c.Seat, Generation: c.Generation, ExecutionID: c.ExecutionID,
+	op, err := r.d.Gateway.Invoke(ctx, gateway.Request{Seat: c.Seat, Generation: c.Generation, ExecutionID: c.ExecutionID, WorkerID: c.WorkerID,
 		Connection: a.Connection, Operation: a.Operation, Params: a.Params, IdempotencyKey: a.IdempotencyKey})
+	var approval *store.ApprovalNeeded
+	if errors.As(err, &approval) {
+		message := "Await operator review, then retry the identical call in this execution"
+		if approval.State == "denied" {
+			message = "The operator denied this connector action"
+		}
+		return nil, &Error{Code: "approval_" + approval.State, Message: message, Details: map[string]any{"approval_id": approval.ID}}
+	}
 	if errors.Is(err, connections.ErrNotConfigured) {
 		return nil, toolErr("unavailable", "%s", err.Error())
 	}

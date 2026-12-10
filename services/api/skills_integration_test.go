@@ -93,7 +93,7 @@ func TestSkillsAPIEndToEndPolicyModesAndRevocation(t *testing.T) {
 	met := metrics.New(registry)
 	catalog := &testSkillCatalog{source: source}
 	reg := tools.New(tools.Deps{Store: db, Metrics: met, SkillCatalog: catalog})
-	h := New(Config{Store: db, Auth: authn, Tools: reg, Metrics: met, Gatherer: registry, Log: slog.New(slog.NewTextHandler(io.Discard, nil))})
+	h := New(Config{Store: db, Auth: authn, Tools: reg, Metrics: met, Log: slog.New(slog.NewTextHandler(io.Discard, nil))})
 	request := func(method, path, body, token string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(method, path, strings.NewReader(body))
 		if token != "" {

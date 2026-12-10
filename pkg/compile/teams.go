@@ -161,6 +161,7 @@ func (c *compiler) checkTeamPolicies(o *spec.OrganizationSpec) {
 				probe.Seats = map[string]spec.Seat{}
 			}
 			probe.Seats[sk] = seat
+			InheritPoolCompartment(&probe, key, sk, "")
 			if _, err := Compile(probe, c.cat); err != nil {
 				c.errf(tp+".seat", "invalid participant: %v", err)
 			}
@@ -195,6 +196,7 @@ func CompilePoolSeat(in spec.OrganizationSpec, cat Catalog, teamKey, templateKey
 		out.Seats = map[string]spec.Seat{}
 	}
 	out.Seats[seatKey] = seat
+	InheritPoolCompartment(&out, teamKey, seatKey, "")
 	m, err := Compile(out, cat)
 	if err != nil {
 		return nil, err

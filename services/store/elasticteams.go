@@ -172,7 +172,7 @@ func (s *Store) CreateElasticTeam(ctx context.Context, f Fence, execution string
 			task.Template = w.Template
 			task.RequestID = uuid.NewSHA1(requestID, []byte(w.Name)).String()
 			{
-				for _, name := range task.ToolNames {
+				for _, name := range task.DelegatedTools() {
 					allowed := false
 					for _, n := range template.ToolNames {
 						allowed = allowed || n == name

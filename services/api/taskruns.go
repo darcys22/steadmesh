@@ -85,6 +85,11 @@ func (s *server) authorizeTaskWorker(w http.ResponseWriter, r *http.Request, q *
 		// admission-time delegation. Revocation intersects it immediately.
 		t.Request.ToolNames = slices.DeleteFunc(slices.Clone(t.Request.ToolNames), func(name string) bool { return !slices.Contains(tmpl.ToolNames, name) })
 	}
+	t.Request = taskworker.EffectiveRequest(q.seat.Manifest, t.Request)
+	if t.Request.ExecutionPolicy != nil {
+		t.ExecutionPolicySHA256 = t.Request.ExecutionPolicy.Digest()
+		annotate(r.Context(), "task_policy_sha256", t.ExecutionPolicySHA256)
+	}
 	q.task = t
 	q.gen = t.ParentGeneration
 	q.hasGen = true
@@ -92,7 +97,7 @@ func (s *server) authorizeTaskWorker(w http.ResponseWriter, r *http.Request, q *
 	q.execution = t.ParentExecutionID
 	q.budgetExecution = t.ParentExecutionID
 	q.budgetChild = true
-	q.seat.Manifest = taskworker.Manifest(q.seat.Manifest, t.Request.ToolNames)
+	q.seat.Manifest = taskworker.ScopedManifest(q.seat.Manifest, t.Request)
 	annotate(r.Context(), "task_run_id", t.ID, "parent_execution_id", t.ParentExecutionID)
 	return true
 }
@@ -104,7 +109,7 @@ func (s *server) createTaskRun(w http.ResponseWriter, r *http.Request, q *seatRe
 		return
 	}
 	var req runtimeapi.TaskRunRequest
-	if !decodeBody(w, r, &req) {
+	if !decodeWorkerAdmission(w, r, startTaskSchema, &req) {
 		return
 	}
 	t, err := s.Store.CreateTaskRun(r.Context(), f, q.execution, req)
@@ -157,6 +162,9 @@ func (s *server) claimTaskRun(w http.ResponseWriter, r *http.Request, q *seatReq
 		s.storeError(w, r, err)
 		return
 	}
+	// Claim returns the persisted original request. The worker sees only the
+	// effective selection authorized for this pod and the current template.
+	t.Request, t.ExecutionPolicySHA256 = q.task.Request, q.task.ExecutionPolicySHA256
 	boot := runtimeapi.Bootstrap{Self: tools.Self(q.seat, q.org), Guidance: "You are a disposable task worker for this parent seat. Work only on the explicit task and input files. Your workspace and session are temporary. Return a result; do not claim to have changed the parent's workspace. Only explicitly delegated read-only tools are available."}
 	instructions := ""
 	if t.Request.Template != "" {

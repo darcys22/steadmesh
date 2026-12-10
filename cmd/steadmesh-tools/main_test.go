@@ -154,6 +154,9 @@ func TestMCPServerProxies(t *testing.T) {
 	if err != nil || res.IsError {
 		t.Fatalf("call: %v %+v", err, res)
 	}
+	if res.Meta["steadmesh.dev/tool"] != "memory.write" || res.Meta["steadmesh.dev/origin"] != "tool_result" {
+		t.Fatalf("missing proxy-assigned provenance: %v", res.Meta)
+	}
 	if txt := res.Content[0].(*mcp.TextContent).Text; txt != `{"id":"rec-1","revision":1}` {
 		t.Fatalf("content %q", txt)
 	}

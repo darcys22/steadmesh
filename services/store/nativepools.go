@@ -81,6 +81,7 @@ func poolSpec(in spec.OrganizationSpec, members []poolRow) spec.OrganizationSpec
 		seat.Teams = slices.Compact(seat.Teams)
 		seat.PersonalMemory = "private_" + strings.TrimPrefix(p.SeatKey, "pool_")
 		out.Seats[p.SeatKey] = seat
+		compile.InheritPoolCompartment(&out, p.Team, p.SeatKey, seat.PersonalMemory)
 		out.MemoryStores[seat.PersonalMemory] = spec.MemoryStore{Retention: "retain"}
 	}
 	return out
@@ -100,6 +101,12 @@ func addPoolMember(ctx context.Context, tx pgx.Tx, org string, m *compile.Manife
 	}
 	markPoolManifests(effective, rows)
 	sm := effective.Seats[p.SeatKey]
+	if err := pinFlowCompartments(ctx, tx, org, map[string]string{
+		"seat:" + sm.Key:              sm.FlowCompartment,
+		"memory:" + sm.PersonalMemory: sm.FlowCompartment,
+	}); err != nil {
+		return p, err
+	}
 	id, _, err := upsertSeat(ctx, tx, org, m.Spec.Key, sm, nil)
 	if err != nil {
 		return p, err

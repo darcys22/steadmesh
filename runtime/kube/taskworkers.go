@@ -20,7 +20,7 @@ func TaskSeat(parent *seatruntime.Seat, t runtimeapi.TaskRun) *seatruntime.Seat 
 	s := *parent
 	s.Name = t.ServiceAccount
 	s.SeatKey = t.ServiceAccount
-	s.Manifest = taskworker.Manifest(parent.Manifest, t.Request.ToolNames)
+	s.Manifest = taskworker.ScopedManifest(parent.Manifest, t.Request)
 	s.AdoptFrom = ""
 	return &s
 }

@@ -58,13 +58,15 @@ controller:
 
 platform:
   replicas: 1
+  # Dedicated Prometheus scrape listener on the platform ClusterIP Service.
+  metricsPort: 9090
   resources:
     requests: {cpu: 100m, memory: 128Mi}
     limits: {cpu: "2", memory: 512Mi}
 
 # External representative MCP gateway. Disabled unless explicitly enabled.
 # Runs on a separate platform listener; never expose the platform's :8080
-# runtime/internal/metrics API. The chart only references a user-managed
+# runtime/internal API or its metrics scrape port. The chart only references a user-managed
 # Secret with a gateway.json key; credentials must not go in Helm values or
 # Terraform state. See docs/representative-gateway.md for OAuth and key setup.
 representativeGateway:

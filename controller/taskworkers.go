@@ -105,7 +105,11 @@ func (r *SeatReconciler) reconcileTaskWorkers(ctx context.Context, s *seatruntim
 		if t.ConfigRevision != s.ConfigRevision {
 			continue
 		}
-		desired, sa, np, err := kube.RenderTaskWorker(s, t, backend.Options())
+		o, err := backend.WorkloadOptions(ctx, s)
+		if err != nil {
+			return err
+		}
+		desired, sa, np, err := kube.RenderTaskWorker(s, t, o)
 		if err != nil {
 			return err
 		}

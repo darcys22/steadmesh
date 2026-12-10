@@ -87,7 +87,8 @@ func specAttributes() map[string]schema.Attribute {
 				"max_request_output_tokens":        optInt("Maximum reserved output tokens per request, default 4096. Lowered to available budget headroom."),
 			},
 		},
-		"culture_refs": strList("Ordered organisation culture instruction references (configmap:<name>/<key>#sha256:<digest>)."),
+		"flow_compartments": strMap("Immutable confidentiality compartments keyed by seat:, team:, memory:, workspace:, binding:, or connection:. Unassigned resources share the default compartment. Data paths must stay within one compartment."),
+		"culture_refs":      strList("Ordered organisation culture instruction references (configmap:<name>/<key>#sha256:<digest>)."),
 		"team_templates": keyed("Reusable team templates. Resolved by the provider before the object is written.", map[string]schema.Attribute{
 			"extends":          optStr("Template this template extends."),
 			"instruction_refs": strList("Ordered team instruction references."),
@@ -206,9 +207,11 @@ func specAttributes() map[string]schema.Attribute {
 			},
 		}),
 		"connections": keyed("Connections to external services. Secrets are references only.", map[string]schema.Attribute{
-			"adapter":      reqStr("Connector adapter: slack, terminal, linear, anthropic, openai or model (any compatible model endpoint)."),
-			"account_id":   optStr("Authorised account or workspace identity."),
-			"endpoint_ref": optStr("Base URL override (fakes, self-hosted). For model connections, the API base, usually ending in /v1."),
+			"approval_operations": strList("Exact connector write operations requiring a single-use approval."),
+			"approval_reviewers":  strList("Kubernetes-authenticated human usernames allowed to review these actions."),
+			"adapter":             reqStr("Connector adapter: slack, terminal, linear, anthropic, openai or model (any compatible model endpoint)."),
+			"account_id":          optStr("Authorised account or workspace identity."),
+			"endpoint_ref":        optStr("Base URL override (fakes, self-hosted). For model connections, the API base, usually ending in /v1."),
 			"model": schema.SingleNestedAttribute{
 				Optional:    true,
 				Description: "What a model connection serves. Defaults for anthropic and openai; the model adapter must declare its APIs. Claims are verified at readiness.",
@@ -367,6 +370,14 @@ func seatAttributes() map[string]schema.Attribute {
 		"execution_profile": reqStr("Execution profile key."),
 		"sandbox_profile":   reqStr("Sandbox profile key."),
 		"personal_memory":   optStr("Personal memory store key."),
+		"worker_policy": schema.SingleNestedAttribute{
+			Optional:    true,
+			Description: "Ceiling for every disposable worker launched by this seat. An empty object denies all worker tools and memory stores.",
+			Attributes: map[string]schema.Attribute{
+				"tool_names":    strList("Exact read-only tool names this seat may delegate."),
+				"memory_stores": strList("Exact memory store keys this seat may delegate."),
+			},
+		},
 		"workspace": schema.SingleNestedAttribute{
 			Optional:    true,
 			Description: "Workspace binding.",

@@ -59,6 +59,8 @@ const (
 type Options struct {
 	// PlatformURL is propagated to seats as STEADMESH_PLATFORM_URL.
 	PlatformURL string
+	// hostAliases are resolved in the controller for classified Pods.
+	hostAliases []corev1.HostAlias
 	// ControlPlaneNamespace runs the platform Pods seats may reach.
 	ControlPlaneNamespace string
 	// ImagePullPolicy of seat and probe containers.
@@ -207,6 +209,9 @@ func RenderManifestConfigMap(s *seatruntime.Seat, files map[string]string) *core
 func RenderNetworkPolicy(s *seatruntime.Seat, o Options) *networkingv1.NetworkPolicy {
 	o = o.withDefaults()
 	np := renderBasePolicy(s, o)
+	if s.Manifest.FlowCompartment != "" {
+		return np
+	}
 	a := s.Manifest.Access
 	tcp := corev1.ProtocolTCP
 	if a.UsesGateway() && o.EgressURL != "" {
@@ -236,7 +241,7 @@ func RenderNetworkPolicy(s *seatruntime.Seat, o Options) *networkingv1.NetworkPo
 
 func renderBasePolicy(s *seatruntime.Seat, o Options) *networkingv1.NetworkPolicy {
 	tcp, udp := corev1.ProtocolTCP, corev1.ProtocolUDP
-	return &networkingv1.NetworkPolicy{
+	np := &networkingv1.NetworkPolicy{
 		TypeMeta:   metav1.TypeMeta{APIVersion: "networking.k8s.io/v1", Kind: "NetworkPolicy"},
 		ObjectMeta: meta(s, s.Name, true),
 		Spec: networkingv1.NetworkPolicySpec{
@@ -250,18 +255,21 @@ func renderBasePolicy(s *seatruntime.Seat, o Options) *networkingv1.NetworkPolic
 					}},
 					Ports: []networkingv1.NetworkPolicyPort{{Protocol: &tcp, Port: ptr.To(intstr.FromInt32(PlatformPort))}},
 				},
-				{
-					To: []networkingv1.NetworkPolicyPeer{{
-						NamespaceSelector: &metav1.LabelSelector{MatchLabels: map[string]string{"kubernetes.io/metadata.name": o.DNSNamespace}},
-					}},
-					Ports: []networkingv1.NetworkPolicyPort{
-						{Protocol: &udp, Port: ptr.To(intstr.FromInt32(53))},
-						{Protocol: &tcp, Port: ptr.To(intstr.FromInt32(53))},
-					},
-				},
 			},
 		},
 	}
+	if s.Manifest.FlowCompartment == "" {
+		np.Spec.Egress = append(np.Spec.Egress, networkingv1.NetworkPolicyEgressRule{
+			To: []networkingv1.NetworkPolicyPeer{{
+				NamespaceSelector: &metav1.LabelSelector{MatchLabels: map[string]string{"kubernetes.io/metadata.name": o.DNSNamespace}},
+			}},
+			Ports: []networkingv1.NetworkPolicyPort{
+				{Protocol: &udp, Port: ptr.To(intstr.FromInt32(53))},
+				{Protocol: &tcp, Port: ptr.To(intstr.FromInt32(53))},
+			},
+		})
+	}
+	return np
 }
 
 func restrictedPodSecurity() *corev1.PodSecurityContext {
@@ -337,7 +345,7 @@ func seatEnv(s *seatruntime.Seat, o Options) []corev1.EnvVar {
 
 // egressURL is the gateway URL for a seat that uses it.
 func egressURL(s *seatruntime.Seat, o Options) string {
-	if s.Manifest.Access.UsesGateway() {
+	if s.Manifest.FlowCompartment == "" && s.Manifest.Access.UsesGateway() {
 		return o.EgressURL
 	}
 	return ""
@@ -420,6 +428,12 @@ func RenderStatefulSet(s *seatruntime.Seat, o Options, replicas int32) (*appsv1.
 			projectedToken(),
 		},
 	}
+	if s.Manifest.FlowCompartment != "" {
+		if !o.hasPinnedPlatform() {
+			return nil, fmt.Errorf("classified seat requires a pinned platform host")
+		}
+		o.restrictDNS(&pod)
+	}
 	if rc := s.Manifest.Sandbox.RuntimeClass; rc != "" {
 		pod.RuntimeClassName = ptr.To(rc)
 	}
@@ -490,6 +504,9 @@ func RenderProbePod(p seatruntime.EnforcementProbe, o Options) *corev1.Pod {
 				},
 			}},
 		},
+	}
+	if s.Manifest.FlowCompartment != "" {
+		o.restrictDNS(&pod.Spec)
 	}
 	if rc := s.Manifest.Sandbox.RuntimeClass; rc != "" {
 		pod.Spec.RuntimeClassName = ptr.To(rc)

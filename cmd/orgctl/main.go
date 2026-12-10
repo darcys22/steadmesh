@@ -46,9 +46,15 @@ func main() {
 
 func run(args []string) error {
 	if len(args) == 0 {
-		return errors.New("usage: orgctl status|verify|console|chat|inspect|watch|pause|resume [--context ctx] [--namespace ns] [--name org] [--seat key] [--user id]")
+		return errors.New("usage: orgctl status|verify|console|chat|inspect|watch|pause|resume|policy|approvals [--context ctx] [--namespace ns] [--name org] [--seat key] [--user id]")
 	}
 	cmd := args[0]
+	if cmd == "approvals" {
+		return runApprovals(args[1:])
+	}
+	if cmd == "policy" {
+		return runTaskPolicy(args[1:], os.Stdin, os.Stdout)
+	}
 	switch cmd {
 	case "status", "verify", "console", "chat", "inspect", "watch", "pause", "resume":
 	default:

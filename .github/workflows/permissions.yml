@@ -17,5 +17,5 @@ jobs:
           cache: true
       - name: Permission and connector regressions
         run: go test -race ./connectors/... ./pkg/access ./pkg/compile ./services/policy ./services/gateway ./services/credentials ./services/tools ./services/api ./console
-      - name: Durable credential PostgreSQL integration
-        run: go test -race -count=1 -tags integration -run 'TestIssuedCredential|TestRegistryPostgres|TestCredential|TestSandboxAccessAndCredentials|TestOperationReplay|TestConcurrentOperationKeyReuse|TestGatewayReplay' -timeout 10m ./services/store ./services/credentials ./services/platform ./services/gateway
+      - name: Durable permissions and approvals with PostgreSQL
+        run: go test -race -count=1 -tags integration -run 'TestIssuedCredential|TestRegistryPostgres|TestCredential|TestSandboxAccessAndCredentials|TestOperationReplay|TestConcurrentOperationKeyReuse|TestGatewayReplay|TestOperatorWorkerPolicy|TestConnectorApproval|TestFlowCompartments' -timeout 10m ./services/store ./services/credentials ./services/platform ./services/gateway

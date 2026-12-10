@@ -2,6 +2,8 @@ package store
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -15,21 +17,45 @@ import (
 const taskColumns = `id, parent_seat_id, parent_execution_id, parent_generation, config_revision,
  service_account, pod_uid, state, request, result, created_at, deadline, finished_at, cleaned_at, launch_started_at, launch_resolved_at`
 
+// These store-owned fields bind the admitted policy to the durable task. The
+// original request digest permits retries of a request narrowed by the operator.
+type storedTaskRequest struct {
+	runtimeapi.TaskRunRequest
+	OriginalSHA256 string `json:"_request_sha256,omitempty"`
+	PolicySHA256   string `json:"_policy_sha256,omitempty"`
+}
+
 func scanTask(row pgx.Row) (*runtimeapi.TaskRun, error) {
+	task, _, err := scanTaskWithDigest(row)
+	return task, err
+}
+
+func scanTaskWithDigest(row pgx.Row) (*runtimeapi.TaskRun, string, error) {
 	var t runtimeapi.TaskRun
 	var req, res []byte
 	err := row.Scan(&t.ID, &t.ParentSeatID, &t.ParentExecutionID, &t.ParentGeneration, &t.ConfigRevision, &t.ServiceAccount,
 		&t.PodUID, &t.State, &req, &res, &t.CreatedAt, &t.Deadline, &t.FinishedAt, &t.CleanedAt, &t.LaunchStartedAt, &t.LaunchResolvedAt)
 	if err != nil {
-		return nil, notFound(err)
+		return nil, "", notFound(err)
 	}
-	if err = json.Unmarshal(req, &t.Request); err != nil {
-		return nil, err
+	var stored storedTaskRequest
+	if err = json.Unmarshal(req, &stored); err != nil {
+		return nil, "", err
+	}
+	t.Request = stored.TaskRunRequest
+	if t.Request.ExecutionPolicy != nil {
+		if err := t.Request.ExecutionPolicy.Validate(); err != nil {
+			return nil, "", err
+		}
+		t.ExecutionPolicySHA256 = t.Request.ExecutionPolicy.Digest()
+	}
+	if t.ExecutionPolicySHA256 != stored.PolicySHA256 {
+		return nil, "", fmt.Errorf("stored task policy digest mismatch")
 	}
 	if len(res) > 0 {
 		err = json.Unmarshal(res, &t.Result)
 	}
-	return &t, err
+	return &t, stored.OriginalSHA256, err
 }
 
 func (s *Store) CreateTaskRun(ctx context.Context, f Fence, parentExecutionID string, req runtimeapi.TaskRunRequest) (out *runtimeapi.TaskRun, err error) {
@@ -58,6 +84,8 @@ func createTaskRunTx(ctx context.Context, tx pgx.Tx, f Fence, parentExecutionID 
 	}
 	// Normalize omitted and empty slices identically for idempotent retries.
 	normalized, _ := json.Marshal(req)
+	digest := sha256.Sum256(normalized)
+	requestDigest := hex.EncodeToString(digest[:])
 	req = runtimeapi.TaskRunRequest{}
 	_ = json.Unmarshal(normalized, &req)
 	org, policy, err := lockWorkerOrganization(ctx, tx, f.SeatID)
@@ -68,14 +96,20 @@ func createTaskRunTx(ctx context.Context, tx pgx.Tx, f Fence, parentExecutionID 
 		return nil, err
 	}
 	var revision string
-	err = tx.QueryRow(ctx, `SELECT s.config_revision FROM seats s JOIN organizations o ON o.id=s.organization_id
-  WHERE s.id=$1 AND s.retired_at IS NULL AND s.retiring_at IS NULL AND o.deleted_at IS NULL FOR UPDATE OF s`, f.SeatID).Scan(&revision)
+	var ceilingJSON []byte
+	err = tx.QueryRow(ctx, `SELECT s.config_revision,s.manifest->'worker_policy' FROM seats s JOIN organizations o ON o.id=s.organization_id
+  WHERE s.id=$1 AND s.retired_at IS NULL AND s.retiring_at IS NULL AND o.deleted_at IS NULL FOR UPDATE OF s`, f.SeatID).Scan(&revision, &ceilingJSON)
 	if err != nil {
 		return nil, notFound(err)
 	}
-	old, err := scanTask(tx.QueryRow(ctx, `SELECT `+taskColumns+` FROM task_runs WHERE parent_seat_id=$1 AND request_id=$2`, f.SeatID, req.RequestID))
+	old, original, err := scanTaskWithDigest(tx.QueryRow(ctx, `SELECT `+taskColumns+` FROM task_runs WHERE parent_seat_id=$1 AND request_id=$2`, f.SeatID, req.RequestID))
 	if err == nil {
-		if old.ParentExecutionID != parentExecutionID || !reflect.DeepEqual(old.Request, req) {
+		matches := original == requestDigest
+		if original == "" {
+			// Pre-policy rows store the original request directly.
+			matches = reflect.DeepEqual(old.Request, req)
+		}
+		if old.ParentExecutionID != parentExecutionID || !matches {
 			return nil, fmt.Errorf("%w: request_id already used for different input", ErrConflict)
 		}
 		return old, nil
@@ -105,7 +139,21 @@ func createTaskRunTx(ctx context.Context, tx pgx.Tx, f Fence, parentExecutionID 
 		return nil, fmt.Errorf("%w: task worker limit reached", ErrConflict)
 	}
 	id := uuid.NewString()
-	raw, _ := json.Marshal(req)
+	if len(ceilingJSON) > 0 {
+		var ceiling runtimeapi.TaskExecutionPolicy
+		if err := json.Unmarshal(ceilingJSON, &ceiling); err != nil {
+			return nil, err
+		}
+		if err := ceiling.Validate(); err != nil {
+			return nil, err
+		}
+		req = req.NarrowPolicy(ceiling)
+	}
+	stored := storedTaskRequest{TaskRunRequest: req, OriginalSHA256: requestDigest}
+	if req.ExecutionPolicy != nil {
+		stored.PolicySHA256 = req.ExecutionPolicy.Digest()
+	}
+	raw, _ := json.Marshal(stored)
 	return scanTask(tx.QueryRow(ctx, `INSERT INTO task_runs(id,parent_seat_id,parent_execution_id,parent_generation,config_revision,service_account,request_id,request,deadline)
  VALUES($1,$2,$3,$4,$5,$6,$7,$8,now()+make_interval(secs=>$9)) RETURNING `+taskColumns,
 		id, f.SeatID, parentExecutionID, f.Generation, revision, "task-"+id, req.RequestID, raw, req.TimeoutSeconds))

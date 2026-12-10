@@ -1,9 +1,12 @@
 package taskworker
 
 import (
-	"github.com/darcys22/steadmesh/pkg/compile"
-	"github.com/darcys22/steadmesh/pkg/spec"
+	"reflect"
 	"testing"
+
+	"github.com/darcys22/steadmesh/pkg/compile"
+	"github.com/darcys22/steadmesh/pkg/runtimeapi"
+	"github.com/darcys22/steadmesh/pkg/spec"
 )
 
 func TestWorkerManifestNeverWidensParent(t *testing.T) {
@@ -41,5 +44,43 @@ func TestWorkerManifestDoesNotInheritStartupFallback(t *testing.T) {
 	}
 	if parent.Harness.StartupFallback == nil || len(parent.StartupFallbacks) != 1 || len(parent.Capabilities) != 2 {
 		t.Fatal("worker narrowing mutated parent")
+	}
+}
+
+func TestScopedManifestIntersectsSeatTaskAndOperator(t *testing.T) {
+	parent := compile.SeatManifest{
+		WorkerPolicy: &spec.WorkerPolicy{ToolNames: []string{"memory.read", "memory.list"}, MemoryStores: []string{"alpha", "beta", "ungranted"}},
+		Capabilities: []compile.Capability{
+			{Resource: "memory:alpha", Operations: []string{"read", "search", "history", "write"}},
+			{Resource: "memory:beta", Operations: []string{"read"}},
+			{Resource: "memory:other", Operations: []string{"read"}},
+			{Resource: "connection:github", Operations: []string{"repo.read", "issue.comment"}},
+		},
+	}
+	req := runtimeapi.TaskRunRequest{Prompt: "review", ExecutionPolicy: &runtimeapi.TaskExecutionPolicy{ToolNames: []string{"memory.read", "memory.search"}, MemoryStores: []string{"alpha", "other", "ungranted"}}}
+	if err := runtimeapi.ValidateTaskRun(&req); err != nil {
+		t.Fatal(err)
+	}
+	got := EffectiveRequest(parent, req)
+	if !reflect.DeepEqual(got.ExecutionPolicy, &runtimeapi.TaskExecutionPolicy{ToolNames: []string{"memory.read"}, MemoryStores: []string{"alpha", "ungranted"}}) {
+		t.Fatalf("effective policy: %+v", got.ExecutionPolicy)
+	}
+	want := []compile.Capability{{Resource: "memory:alpha", Operations: []string{"read"}}}
+	worker := ScopedManifest(parent, req)
+	if worker.WorkerPolicy != nil || !reflect.DeepEqual(worker.Capabilities, want) {
+		t.Fatalf("worker ceiling=%+v capabilities=%+v", worker.WorkerPolicy, worker.Capabilities)
+	}
+	// A caller omitting the task policy is still constrained by the operator.
+	if caps := Manifest(parent, []string{"memory.search"}).Capabilities; len(caps) != 0 {
+		t.Fatalf("omitted task policy widened authority: %+v", caps)
+	}
+	if caps := Manifest(parent, []string{"memory.read"}).Capabilities; len(caps) != 2 || caps[0].Resource != "memory:alpha" || caps[1].Resource != "memory:beta" {
+		t.Fatalf("legacy request ignored store ceiling: %+v", caps)
+	}
+	// Replaying a permissive task after a template revokes all tools cannot
+	// restore them from the immutable policy field.
+	req.ToolNames = nil
+	if caps := ScopedManifest(parent, req).Capabilities; len(caps) != 0 {
+		t.Fatalf("revoked task tools restored: %+v", caps)
 	}
 }

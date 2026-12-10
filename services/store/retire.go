@@ -20,7 +20,7 @@ import (
 // save a handoff and hand over its obligations. When that turn is done, or
 // the grace period ends, the seat is retired: what it still holds is handed
 // back (owned work items are released, undelivered messages returned to their
-// senders), the organisation's representatives get a summary, and its lease,
+// senders), representatives in its compartment get a summary, and its lease,
 // schedules and personal memory are retired with every row retained.
 
 // DefaultRetirementGrace bounds a retiring seat's wind-down.
@@ -99,11 +99,11 @@ func retirementNotice(key string, by time.Time, grace time.Duration, returned []
 		key, by.UTC().Format(time.RFC3339), grace.Round(time.Second))
 	b.WriteString(`In this turn:
 1. Finish or safely pause what you are doing. Do not start anything new.
-2. Save a handoff with handoff.update: the objective, what is done, what remains, and where things are (memory paths, branches, links). It is sent to the organisation's representatives, and a seat that later adopts this one starts from it.
+2. Save a handoff with handoff.update: the objective, what is done, what remains, and where things are (memory paths, branches, links). It is sent to representatives in your compartment, and a seat that later adopts this one starts from it.
 3. Hand over your obligations. For each work item you own (work.list with owner "me"), record progress with work.update, then release it with work.release or agree a new owner with a teammate.
 4. Tell the seats you were working with, with messages.send, what changed and who to ask now.
 
-When the seat retires, whatever it still holds is handed back: owned work items are released to ready with a note pointing at your handoff, undelivered messages go back to their senders, and the organisation's representatives get a summary.
+When the seat retires, whatever it still holds is handed back: owned work items are released to ready with a note pointing at your handoff, undelivered messages go back to their senders, and representatives in its compartment get a summary.
 `)
 	if len(returned) > 0 {
 		b.WriteString("\nThese messages were waiting for you and have been returned to their senders as not delivered:\n")
@@ -259,11 +259,12 @@ func (s *Store) FinishRetirement(ctx context.Context, seatID string, release Wor
 	err := s.inTx(ctx, func(tx pgx.Tx) error {
 		r := &Retirement{SeatID: seatID}
 		var retiring bool
+		var compartment string
 		var gen int64
 		err := tx.QueryRow(ctx, `SELECT s.organization_id, s.key, s.retiring_at IS NOT NULL AND s.retired_at IS NULL,
-				COALESCE(s.retire_by <= now(), false), COALESCE(l.generation, 0)
+				COALESCE(s.retire_by <= now(), false), COALESCE(l.generation, 0), COALESCE(s.manifest->>'flow_compartment', '')
 			FROM seats s LEFT JOIN execution_leases l ON l.seat_id = s.id WHERE s.id = $1 FOR UPDATE OF s`, seatID).
-			Scan(&r.OrganizationID, &r.Key, &retiring, &r.Overdue, &gen)
+			Scan(&r.OrganizationID, &r.Key, &retiring, &r.Overdue, &gen, &compartment)
 		if err != nil {
 			return notFound(err)
 		}
@@ -301,7 +302,7 @@ func (s *Store) FinishRetirement(ctx context.Context, seatID string, release Wor
 				return err
 			}
 		}
-		released, err := releaseWork(ctx, tx, r.OrganizationID, seatID, r.Key, gen, release)
+		released, err := releaseWork(ctx, tx, r.OrganizationID, seatID, r.Key, compartment, gen, release)
 		if err != nil {
 			return err
 		}
@@ -335,7 +336,7 @@ func (s *Store) FinishRetirement(ctx context.Context, seatID string, release Wor
 		}
 		all := append(earlier, returned...)
 		r.Returned = len(all)
-		reps, err := representatives(ctx, tx, r.OrganizationID)
+		reps, err := representatives(ctx, tx, r.OrganizationID, compartment)
 		if err != nil {
 			return err
 		}
@@ -357,14 +358,15 @@ type releasedWork struct{ id, objective, store string }
 // releaseWork releases the unfinished work items the retired seat owned in
 // the organisation's live stores, recording the release in each item's
 // history under the seat's identity.
-func releaseWork(ctx context.Context, tx pgx.Tx, orgID, seatID, key string, gen int64, release WorkRelease) ([]releasedWork, error) {
+func releaseWork(ctx context.Context, tx pgx.Tx, orgID, seatID, key, compartment string, gen int64, release WorkRelease) ([]releasedWork, error) {
 	if release == nil {
 		return nil, nil
 	}
 	rows, err := tx.Query(ctx, `SELECT r.id, r.data, ms.key FROM memory_records r JOIN memory_stores ms ON ms.id = r.store_id
+		JOIN resource_flow_compartments f ON f.organization_id=ms.organization_id AND f.resource='memory:' || ms.key AND f.compartment=$4
 		WHERE r.organization_id = $1 AND r.kind = $2 AND NOT r.archived AND ms.retired_at IS NULL AND ms.owner_seat_id IS NULL
 		  AND r.data->>'owner' = $3 AND COALESCE(r.data->>'status', '') NOT IN ('done', 'cancelled')
-		ORDER BY r.path FOR UPDATE OF r`, orgID, KindWork, key)
+		ORDER BY r.path FOR UPDATE OF r`, orgID, KindWork, key, compartment)
 	if err != nil {
 		return nil, err
 	}
@@ -405,26 +407,18 @@ func releaseWork(ctx context.Context, tx pgx.Tx, orgID, seatID, key string, gen 
 
 type seatRef struct{ id, key string }
 
-// representatives are the organisation's live representative seats.
-func representatives(ctx context.Context, tx pgx.Tx, orgID string) ([]seatRef, error) {
-	rows, err := tx.Query(ctx, `SELECT id, key, manifest FROM seats WHERE organization_id = $1 AND retired_at IS NULL AND retiring_at IS NULL
-		ORDER BY key`, orgID)
+// Retirement summaries may include free-form handoffs and undelivered messages.
+func representatives(ctx context.Context, tx pgx.Tx, orgID, compartment string) ([]seatRef, error) {
+	rows, err := tx.Query(ctx, `SELECT id, key FROM seats WHERE organization_id = $1 AND retired_at IS NULL AND retiring_at IS NULL
+		AND manifest->>'is_representative' = 'true' AND COALESCE(manifest->>'flow_compartment','')=$2 ORDER BY key`, orgID, compartment)
 	if err != nil {
 		return nil, err
 	}
-	var out []seatRef
-	for rows.Next() {
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (seatRef, error) {
 		var ref seatRef
-		var raw []byte
-		if err := rows.Scan(&ref.id, &ref.key, &raw); err != nil {
-			return nil, err
-		}
-		var sm compile.SeatManifest
-		if json.Unmarshal(raw, &sm) == nil && sm.IsRepresentative {
-			out = append(out, ref)
-		}
-	}
-	return out, rows.Err()
+		err := row.Scan(&ref.id, &ref.key)
+		return ref, err
+	})
 }
 
 func retirementSummary(r *Retirement, hasHandoff bool, h runtimeapi.Handoff, released []releasedWork, returned []returnedMessage) string {

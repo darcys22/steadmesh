@@ -78,9 +78,7 @@ func (c *compiler) checkElasticTeams(o *spec.OrganizationSpec) {
 		}
 		tools := map[string]bool{}
 		for _, name := range t.ToolNames {
-			switch name {
-			case "memory.stores", "memory.list", "memory.read", "memory.search", "memory.history", "work.get", "work.list":
-			default:
+			if !spec.DelegableWorkerTool(name) {
 				c.errf(path+".tool_names", "tool %q is not read-only delegable", name)
 			}
 			if tools[name] {

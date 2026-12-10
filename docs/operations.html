@@ -257,7 +257,8 @@ kubectl --context kind-steadmesh -n steadmesh-example logs &lt;seat-object-name&
 <div class="callout warn"><p><strong>Retention is not a backup.</strong> This release has no built-in backup or restore (acceptance scenario A26 is deferred). Destroying the platform stage deletes its namespaces and the database in them, and deleting a cluster deletes its volumes. Back up Postgres and the seat workspace volumes yourself, and test a restore, before destroying anything you want to keep; a database dump alone does not include workspaces. See <a href="faq.html#data">Where is the data stored?</a> and <a href="faq.html#teardown">How do I take it down?</a></p></div>
 
 <h2>Trace messages and spot delays</h2>
-<p>Every component logs structured JSON. Each line carries organisation, seat, execution and message IDs, so one inbound message can be traced from acceptance, through wake and harness execution, to tool calls and the reply. The platform exports Prometheus metrics on <code>:8080/metrics</code>:</p>
+<p>Every component logs structured JSON. Each line carries organisation, seat, execution and message IDs, so one inbound message can be traced from acceptance, through wake and harness execution, to tool calls and the reply. Point Prometheus at the <code>metrics</code> port on the <code>steadmesh-platform</code> ClusterIP Service, <code>:9090/metrics</code> by default. When upgrading, move scrapes from port 8080 to 9090. Set <code>platform.metricsPort</code> in Helm or <code>--metrics-listen-addr</code> for a standalone deployment. Restrict scrape access to monitoring infrastructure. Metrics include organization and connection identifiers and activity across compartments.</p>
+<p>The platform exports the following metrics.</p>
 <table>
 <tr><th>Metric</th><th>Meaning</th></tr>
 <tr><td><code>steadmesh_ingress_events_total</code></td><td>Inbound events by outcome: accepted, duplicate, unknown user, over cap</td></tr>

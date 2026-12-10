@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/promhttp"
 
 	"github.com/darcys22/steadmesh/connectors"
 	"github.com/darcys22/steadmesh/services/api"
@@ -58,9 +59,10 @@ type Options struct {
 
 // Platform is a running platform service.
 type Platform struct {
-	Handler     http.Handler
-	Connections *connections.Manager
-	Credentials *credentials.Registry
+	Handler        http.Handler
+	MetricsHandler http.Handler
+	Connections    *connections.Manager
+	Credentials    *credentials.Registry
 
 	opts    Options
 	metrics *metrics.Metrics
@@ -91,9 +93,12 @@ func New(ctx context.Context, o Options) *Platform {
 	gw := &gateway.Gateway{Ledger: o.Store, Trackers: conns, Metrics: m, Log: o.Log, Attempts: 3, Backoff: o.RetryBackoff}
 	reg := tools.New(tools.Deps{Store: o.Store, Gateway: gw, Metrics: m, Log: o.Log})
 	creds := &credentials.Registry{Connections: conns, Ledger: o.Store, EncryptionKey: o.CredentialLedgerKey, Log: o.Log}
+	scrape := http.NewServeMux()
+	scrape.Handle("GET /metrics", promhttp.HandlerFor(o.Registry, promhttp.HandlerOpts{}))
 	return &Platform{
+		MetricsHandler: scrape,
 		Handler: api.New(api.Config{Store: o.Store, Auth: o.Auth, Tools: reg, Connections: conns, Metrics: m,
-			Credentials: creds, Gatherer: o.Registry, Log: o.Log, Console: o.Console, RetirementGrace: o.RetirementGrace}),
+			Credentials: creds, Log: o.Log, Console: o.Console, RetirementGrace: o.RetirementGrace}),
 		Connections: conns,
 		Credentials: creds,
 		opts:        o,
