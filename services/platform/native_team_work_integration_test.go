@@ -86,3 +86,40 @@ func TestNativeTeamWorkReviewAndConcurrentClaim(t *testing.T) {
 		t.Fatalf("refinement did not reopen: %v", refined)
 	}
 }
+
+func TestWorkFeedRespectsTeamBoardAndRevisions(t *testing.T) {
+	e := newEnv(t)
+	sp := orgfixture.Spec()
+	team := sp.Teams["engineering"]
+	team.Coordination = &spec.TeamCoordination{Mode: "self_organising", WorkStore: "engineering", ReviewPolicy: "required", MissionEditors: []string{"seat:lead"}}
+	sp.Teams["engineering"] = team
+	sp.Grants["outsider_board_read"] = spec.Grant{Subject: "seat:rep_b", Resource: "memory:engineering", Operations: []string{"read"}}
+	e.sync(sp)
+	lead, engineer, reviewer, outsider := e.seat("lead"), e.seat("engineer"), e.seat("reviewer"), e.seat("rep_b")
+	mine := lead.mustTool("work.create", map[string]any{"store": "engineering", "objective": "Improve inference latency", "owner": "engineer"})
+	other := lead.mustTool("work.create", map[string]any{"store": "engineering", "objective": "Improve billing exports", "owner": "reviewer"})
+	args := map[string]any{"store": "engineering", "max_results": 1}
+	for _, tc := range []struct {
+		who  *seat
+		want any
+	}{{engineer, mine["work_id"]}, {reviewer, other["work_id"]}} {
+		rows := tc.who.mustTool("work.for_you", args)["work"].([]any)
+		if len(rows) != 1 || rows[0].(map[string]any)["work_id"] != tc.want {
+			t.Fatalf("unexpected feed for %s: %v", tc.who.key, rows)
+		}
+	}
+	if out, denied := outsider.tool("work.for_you", args); !denied || out["error"] != "forbidden" {
+		t.Fatalf("team board visible to outsider: %v", out)
+	}
+	id := mine["work_id"].(string)
+	seen := map[string]any{"store": "engineering", "seen": []map[string]any{{"work_id": id, "revision": 1}}}
+	rows := engineer.mustTool("work.for_you", seen)["work"].([]any)
+	if len(rows) != 1 || rows[0].(map[string]any)["work_id"] != other["work_id"] {
+		t.Fatalf("seen revision repeated: %v", rows)
+	}
+	engineer.mustTool("work.update", map[string]any{"work_id": id, "expected_revision": 1, "note": "Found the slowdown"})
+	rows = engineer.mustTool("work.for_you", seen)["work"].([]any)
+	if len(rows) != 2 || num(rows[0].(map[string]any)["revision"]) != 2 || rows[0].(map[string]any)["latest_note"] != "Found the slowdown" {
+		t.Fatalf("revision not resurfaced: %v", rows)
+	}
+}
