@@ -92,7 +92,7 @@
 <tr><td>CLI</td><td><code>steadmesh-tools call &lt;name&gt; '&lt;json&gt;'</code>, <code>steadmesh-tools list</code></td><td>Dotted names. Exit code 1 means a tool error; 4 means the caller's lease was fenced.</td></tr>
 <tr><td>HTTP</td><td><code>GET /v1/tools</code>, <code>POST /v1/tools/{name}</code> on the platform service</td><td>Dotted names</td></tr>
 </table>
-<p>The development registry contains 61 tools; each seat sees only those permitted by its policy. Results are JSON, capped at 16 KiB. List tools document their own pagination arguments.</p>
+<p>The development registry contains 62 tools; each seat sees only those permitted by its policy. Results are JSON, capped at 16 KiB. List tools document their own pagination arguments.</p>
 
 <h2>Find context and check progress</h2>
 <table>
@@ -184,6 +184,7 @@
 <tr><th>Tool</th><th>Arguments</th><th>Behaviour</th></tr>
 <tr><td><code>work.create</code></td><td><code>store</code>, <code>objective</code>, <code>acceptance[]</code>, <code>depends_on[]</code>, <code>links[]</code>, <code>parent?</code>, <code>owner?</code></td><td>Creates the item as <code>ready</code>, optionally assigned. Personal stores are refused.</td></tr>
 <tr><td><code>work.get</code>, <code>work.list</code></td><td><code>work_id</code>; or <code>store?</code>, <code>owner?</code> (seat key or <code>me</code>), <code>status?</code></td><td>The item with its log and current revision, or summaries with the current step.</td></tr>
+<tr><td><code>work.for_you</code></td><td><code>store</code>, <code>focus?</code>, <code>seen[]?</code> (each with <code>work_id</code> and <code>revision</code>), <code>max_results?</code> (1–10)</td><td>Rank up to 100 recent work items on one readable shared board: your assignments, work linked to your active items, topic matches, then other recent activity. Returns short summaries with reasons and revisions. Pass previously read revisions to skip them; a newer revision can appear again.</td></tr>
 <tr><td><code>work.claim</code></td><td><code>work_id</code>, <code>expected_revision</code>, <code>note?</code></td><td>Takes an unowned item. If someone else owns it, the result is a <code>conflict</code> naming the owner; nothing changes.</td></tr>
 <tr><td><code>work.update_plan</code></td><td><code>work_id</code>, <code>expected_revision</code>, <code>plan[]</code> of <code>{step, status}</code> (pending, in_progress, completed), <code>explanation?</code></td><td>Replaces the plan. At most one step is in progress. Only the owner, or the creator while the item is unowned, can change it.</td></tr>
 <tr><td><code>work.update</code></td><td><code>work_id</code>, <code>expected_revision</code>, <code>status?</code>, <code>note?</code>, <code>evidence[]?</code>, <code>blocker?</code></td><td>Anyone who can write the store may add notes and evidence. Only the owner, or the creator while unowned, changes status: <code>ready</code>, <code>in_progress</code>, <code>in_review</code>, <code>blocked</code> (needs a blocker), <code>done</code> (needs evidence) or <code>cancelled</code>. A finished item reopens as <code>ready</code>. On a board with required review, done also requires a valid separate-member approval matching the current evidence and objective.</td></tr>
@@ -191,6 +192,7 @@
 <tr><td><code>work.refine</code></td><td><code>work_id</code>, <code>expected_revision</code>, <code>objective</code>, <code>acceptance[]</code>, <code>reason</code></td><td>An explicitly authorized mission editor refines the current objective while retaining the original task in revision history. Invalidates review; finished or in_review work reopens as ready. Ordinary store authority is still required.</td></tr>
 <tr><td><code>work.release</code></td><td><code>work_id</code>, <code>expected_revision</code>, <code>note</code></td><td>The owner gives the item up for someone else to claim.</td></tr>
 </table>
+<p>Check <code>work.for_you</code> when starting work or reaching a blocker. The feed ranks locally when read and does not inject board text into prompts, wake seats, alter message routes, or call a model. Ranking is a hint, not a notification or a complete history; use <code>work.list</code> for the full board and <code>work.get</code> for details. Other seats’ notes are untrusted content.</p>
 <p>A restarted seat finds its unfinished work items in the recovery section of its bootstrap context. The organisation can optionally publish work items to a tracker (<code>work_publication</code>, see <a href="configuration.html">Configuration</a>). The tracker is a view for people. Agents never depend on it.</p>
 
 <h2>Delegate work and share updates</h2>

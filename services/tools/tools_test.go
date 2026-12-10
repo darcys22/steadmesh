@@ -82,10 +82,10 @@ func TestDescriptorsAreFilteredAndValid(t *testing.T) {
 		t.Errorf("reviewer lacks basic tools: %v", reviewer)
 	}
 	// Work tools need a shared store; the representative has only personal memory.
-	if !lead["work.create"] || !lead["work.claim"] || !lead["memory.append"] || !lead["messages.inbox"] {
+	if !lead["work.create"] || !lead["work.claim"] || !lead["work.for_you"] || !lead["memory.append"] || !lead["messages.inbox"] {
 		t.Errorf("lead lacks work, append or inbox tools: %v", lead)
 	}
-	if rep := names("rep_b"); rep["work.create"] || rep["work.list"] {
+	if rep := names("rep_b"); rep["work.create"] || rep["work.list"] || rep["work.for_you"] {
 		t.Errorf("seat without a shared store offered work tools: %v", rep)
 	}
 	for _, name := range []string{"branches.start", "branches.compare", "branches.select"} {
@@ -93,8 +93,8 @@ func TestDescriptorsAreFilteredAndValid(t *testing.T) {
 			t.Errorf("missing branch tool %s", name)
 		}
 	}
-	if len(r.tools) != 61 {
-		t.Errorf("registry has %d tools, want the 61 of docs/tools.html", len(r.tools))
+	if len(r.tools) != 62 {
+		t.Errorf("registry has %d tools, want the 62 of docs/tools.html", len(r.tools))
 	}
 	seen := map[string]bool{}
 	for _, tool := range r.tools {

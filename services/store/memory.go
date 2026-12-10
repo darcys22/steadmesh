@@ -493,6 +493,30 @@ func (s *Store) StructuredRecords(ctx context.Context, orgID, kind string, store
 	return out, rows.Err()
 }
 
+// RecentWorkFeedRecords reads compact work summaries from authorised store IDs.
+func (s *Store) RecentWorkFeedRecords(ctx context.Context, orgID string, storeIDs []string, limit int) ([]Record, error) {
+	rows, err := s.pool.Query(ctx, `SELECT r.path, r.revision, r.updated_at,
+		jsonb_build_object('id',r.data->'id','status',r.data->'status','owner',r.data->'owner',
+			'objective',r.data->'objective','parent',r.data->'parent','depends_on',r.data->'depends_on',
+			'log',jsonb_build_array(r.data->'log'->(-1)))
+		FROM memory_records r
+		WHERE r.organization_id = $1 AND r.kind = 'work' AND r.store_id = ANY($2) AND NOT r.archived
+		ORDER BY r.updated_at DESC, r.id LIMIT $3`, orgID, storeIDs, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Record
+	for rows.Next() {
+		var rec Record
+		if err := rows.Scan(&rec.Path, &rec.Revision, &rec.UpdatedAt, &rec.Data); err != nil {
+			return nil, err
+		}
+		out = append(out, rec)
+	}
+	return out, rows.Err()
+}
+
 // appendRevision copies the record's current state into its append-only
 // history with the author's lease generation.
 func appendRevision(ctx context.Context, tx pgx.Tx, recordID string, gen int64) error {
