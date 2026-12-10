@@ -634,18 +634,15 @@ func (a *Adapter) Args(sessionID, systemPrompt string) []string {
 }
 
 func (a *Adapter) prompt(d harnesses.Delivery, recovery *harnesses.ResumeResult, fresh bool) string {
-	var sb strings.Builder
+	rec := a.env.Bootstrap.Recovery
+	var note string
 	if recovery != nil && fresh {
-		sb.WriteString("<recovery>\n")
-		sb.WriteString(recovery.Note)
-		sb.WriteString("\n")
+		note = recovery.Note
 		if a.handoff != nil {
-			sb.WriteString(harnesses.RenderHandoff(*a.handoff))
+			rec.Handoff = a.handoff
 		}
-		sb.WriteString("Use memory.search, messages.history and operations.get to rebuild context before acting.\n</recovery>\n\n")
 	}
-	sb.WriteString(harnesses.RenderEnvelope(d))
-	return sb.String()
+	return harnesses.RenderRecovery(rec, note) + harnesses.RenderEnvelope(d)
 }
 
 func (a *Adapter) runOnce(ctx context.Context, d harnesses.Delivery, sessionID string, recovery *harnesses.ResumeResult, pluginDirs []string, emit func(string, string, any)) (*runResult, error) {

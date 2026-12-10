@@ -169,7 +169,7 @@ func Materialize(baseDir string, bundles []runtimeapi.SkillBundle) (_ *Snapshot,
 		for _, name := range sortedFileNames(b.Files) {
 			data := b.Files[name]
 			if name == "SKILL.md" {
-				data, err = portableSkillContent(b.Ref, data)
+				data, err = portableSkillContent(b, data)
 				if err != nil {
 					return nil, err
 				}
@@ -225,7 +225,8 @@ func NativeSkillName(ref spec.SkillRef) string {
 	return "sm-" + prefix + "-" + hex.EncodeToString(sum[:8])
 }
 
-func portableSkillContent(ref spec.SkillRef, data []byte) ([]byte, error) {
+func portableSkillContent(bundle runtimeapi.SkillBundle, data []byte) ([]byte, error) {
+	ref := bundle.Ref
 	if err := ValidatePortableSkill(data); err != nil {
 		return nil, err
 	}
@@ -256,5 +257,15 @@ func portableSkillContent(ref spec.SkillRef, data []byte) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	return []byte("---\n" + string(header) + "---\n" + body), nil
+	// Render the trusted bundle identity outside marketplace-authored text.
+	// Keep native frontmatter and relative file references intact.
+	source, err := json.Marshal(struct {
+		Skill      spec.SkillRef `json:"skill"`
+		Repository string        `json:"repository"`
+		Revision   string        `json:"revision"`
+	}{ref, bundle.Source.Repository, bundle.Source.Ref})
+	if err != nil {
+		return nil, err
+	}
+	return []byte("---\n" + string(header) + "---\nMarketplace reference material supplied by " + string(source) + ".\n\n" + body), nil
 }

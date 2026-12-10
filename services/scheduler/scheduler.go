@@ -18,6 +18,7 @@ type Store interface {
 	FireDue(ctx context.Context, now time.Time, limit int) (int, error)
 	RequeueExpired(ctx context.Context) (int, error)
 	ExpireStaleOperations(ctx context.Context, olderThan time.Duration) (int64, error)
+	PruneConnectorApprovalArguments(ctx context.Context) error
 	Gauges(ctx context.Context) (*store.Gauges, error)
 }
 
@@ -73,6 +74,7 @@ func (l *Loop) Tick(ctx context.Context) {
 	if n > 0 {
 		l.Log.Warn("interrupted connector operations recorded as unknown", "count", n)
 	}
+	report("prune expired connector approval arguments", l.Store.PruneConnectorApprovalArguments(ctx))
 	g, err := l.Store.Gauges(ctx)
 	report("compute gauges", err)
 	if err == nil {

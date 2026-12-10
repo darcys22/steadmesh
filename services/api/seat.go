@@ -191,7 +191,7 @@ func (s *server) callTool(w http.ResponseWriter, r *http.Request, q *seatReq) {
 	req := runtimeapi.ToolCallRequest{Arguments: fields["arguments"]}
 	annotate(r.Context(), "tool", name)
 	res, err := s.Tools.Call(r.Context(), name, &tools.Call{Seat: q.seat, Org: q.org, Generation: q.gen, HasGeneration: q.hasGen,
-		ExecutionID: q.execution, Args: req.Arguments})
+		ExecutionID: q.execution, WorkerID: q.principal.TaskRunID, Args: req.Arguments})
 	switch {
 	case errors.Is(err, tools.ErrUnknownTool):
 		writeError(w, http.StatusNotFound, "not_found", "unknown tool "+name)

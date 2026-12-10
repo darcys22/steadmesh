@@ -67,6 +67,10 @@ type OrganizationSpec struct {
 	MessageRoutes map[string]MessageRoute `json:"message_routes,omitempty"`
 	// +optional
 	ChannelBindings map[string]ChannelBinding `json:"channel_bindings,omitempty"`
+	// FlowCompartments assigns confidentiality compartments to stable seat, team,
+	// memory, workspace, binding and connection resource keys.
+	// +optional
+	FlowCompartments map[string]string `json:"flow_compartments,omitempty"`
 	// ElasticTeams permits bounded temporary workers for selected seats.
 	// +optional
 	ElasticTeams *ElasticTeams `json:"elastic_teams,omitempty"`
@@ -302,6 +306,12 @@ type BrowserSession struct {
 }
 
 type Connection struct {
+	// ApprovalOperations require an exact, single-use human approval at the connector gateway.
+	// +optional
+	ApprovalOperations []string `json:"approval_operations,omitempty"`
+	// ApprovalReviewers are Kubernetes-authenticated human usernames allowed to review these actions.
+	// +optional
+	ApprovalReviewers []string `json:"approval_reviewers,omitempty"`
 	// Adapter is slack, linear, anthropic, openai, model or fake-* in tests.
 	Adapter string `json:"adapter"`
 	// +optional
@@ -358,7 +368,11 @@ type ModelEntry struct {
 }
 
 type Seat struct {
-	RoleRef string `json:"role_ref"`
+	// WorkerPolicy limits every disposable worker launched by this seat.
+	// An explicit empty policy permits no platform tools or memory stores.
+	// +optional
+	WorkerPolicy *WorkerPolicy `json:"worker_policy,omitempty"`
+	RoleRef      string        `json:"role_ref"`
 	// +optional
 	Teams            []string `json:"teams,omitempty"`
 	HarnessProfile   string   `json:"harness_profile"`

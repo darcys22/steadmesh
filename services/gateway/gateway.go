@@ -65,6 +65,7 @@ type Request struct {
 	Seat           *store.Seat
 	Generation     int64
 	ExecutionID    string
+	WorkerID       string
 	Connection     string
 	Operation      string
 	Params         json.RawMessage
@@ -124,6 +125,7 @@ func (g *Gateway) Invoke(ctx context.Context, req Request) (*runtimeapi.Operatio
 	}
 	op, created, err := g.Ledger.BeginOperation(ctx, store.Fence{SeatID: req.Seat.ID, Generation: req.Generation}, store.NewOperation{
 		OrganizationID: req.Seat.OrganizationID, SeatID: req.Seat.ID, ExecutionID: req.ExecutionID,
+		WorkerID: req.WorkerID, PolicyRevision: req.Seat.PolicyRevision, Arguments: canonical,
 		Connection: req.Connection, Operation: req.Operation, Target: tgt,
 		RequestHash: digest(req.Connection, req.Operation, string(canonical)), IdempotencyKey: key,
 	})

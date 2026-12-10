@@ -37,6 +37,13 @@ type SyncInput struct {
 // authority changes; because tools read the committed seat manifest on every
 // call, the new policy is in force when this returns (A13).
 func (s *Store) SyncOrganization(ctx context.Context, in SyncInput) (*runtimeapi.SyncResponse, error) {
+	if in.Manifest == nil {
+		return nil, fmt.Errorf("%w: missing manifest", ErrInvalid)
+	}
+	resources, errs := compile.CheckFlowCompartments(&in.Manifest.Spec, in.Manifest.Seats)
+	if len(errs) != 0 {
+		return nil, fmt.Errorf("%w: %s", ErrInvalid, errs)
+	}
 	orgJSON, err := json.Marshal(in.Manifest)
 	if err != nil {
 		return nil, err
@@ -48,6 +55,8 @@ func (s *Store) SyncOrganization(ctx context.Context, in SyncInput) (*runtimeapi
 			INSERT INTO organizations (id, key, namespace, source_uid, active_revision, manifest)
 			VALUES ($1, $2, $3, $4, $5, $6)
 			ON CONFLICT (namespace, key) DO UPDATE SET source_uid = EXCLUDED.source_uid,
+				approval_epoch = organizations.approval_epoch + CASE WHEN organizations.active_revision IS DISTINCT FROM EXCLUDED.active_revision
+					OR organizations.source_uid IS DISTINCT FROM EXCLUDED.source_uid OR organizations.deleted_at IS NOT NULL THEN 1 ELSE 0 END,
 				active_revision = EXCLUDED.active_revision, manifest = EXCLUDED.manifest,
 				deleted_at = NULL, updated_at = now()
 			RETURNING id`,
@@ -56,6 +65,9 @@ func (s *Store) SyncOrganization(ctx context.Context, in SyncInput) (*runtimeapi
 			return fmt.Errorf("upsert organisation: %w", err)
 		}
 		out.OrganizationID = orgID
+		if err := pinFlowCompartments(ctx, tx, orgID, resources); err != nil {
+			return err
+		}
 
 		effective, dynamic, err := reconcileNativePools(ctx, tx, orgID, in.Manifest)
 		if err != nil {

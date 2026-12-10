@@ -1,6 +1,6 @@
 // Package api serves the platform runtime API (pkg/runtimeapi): /v1/* for
 // seats, /internal/v1/* for the controller, the optional read-only
-// /console/v1/* for the console, health and metrics. Seat and
+// /console/v1/* for the console and health. Seat and
 // controller callers use separate credentials and authentication paths
 // (§13.2); every error body is a runtimeapi.Error.
 package api
@@ -14,9 +14,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-
-	"github.com/prometheus/client_golang/prometheus"
-	"github.com/prometheus/client_golang/prometheus/promhttp"
 
 	"github.com/darcys22/steadmesh/connectors"
 	"github.com/darcys22/steadmesh/pkg/runtimeapi"
@@ -37,7 +34,6 @@ type Config struct {
 	// Credentials delivers sandbox credentials (access profiles).
 	Credentials *credentials.Registry
 	Metrics     *metrics.Metrics
-	Gatherer    prometheus.Gatherer
 	Log         *slog.Logger
 	// Console registers the read-only console API (/console/v1). It is off
 	// unless the platform is started with a console identity.
@@ -64,9 +60,9 @@ func New(cfg Config) http.Handler {
 		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 	})
 	mux.HandleFunc("GET "+runtimeapi.PathReadyz, s.readyz)
-	mux.Handle("GET /metrics", promhttp.HandlerFor(cfg.Gatherer, promhttp.HandlerOpts{}))
 
 	seat := func(pattern string, h seatHandler) { mux.Handle(pattern, s.seatAuth(h)) }
+	s.registerConnectorApprovals(mux)
 	s.registerTaskRuns(seat)
 	s.registerNativePools(seat)
 	seat("POST "+runtimeapi.PathLeaseAcquire, s.leaseAcquire)
@@ -204,7 +200,7 @@ func (s *server) observe(next http.Handler) http.Handler {
 		}
 		s.Metrics.HTTPRequests.WithLabelValues(route, strconv.Itoa(rec.status)).Inc()
 		s.Metrics.HTTPDuration.WithLabelValues(route).Observe(time.Since(start).Seconds())
-		if route == "GET /healthz" || route == "GET /readyz" || route == "GET /metrics" {
+		if route == "GET /healthz" || route == "GET /readyz" {
 			return
 		}
 		level := slog.LevelInfo

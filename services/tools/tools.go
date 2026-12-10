@@ -51,6 +51,7 @@ type Call struct {
 	Generation    int64
 	HasGeneration bool
 	ExecutionID   string
+	WorkerID      string
 	Args          json.RawMessage
 }
 

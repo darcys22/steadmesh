@@ -59,7 +59,7 @@ func TestBootstrapSecondaryCheckpointAPIRoundTripAndRevocation(t *testing.T) {
 	authn.AddSeat("seat-token", auth.Seat{SeatID: id, PodUID: "pod"})
 	registry := prometheus.NewRegistry()
 	met := metrics.New(registry)
-	h := New(Config{Store: db, Auth: authn, Tools: tools.New(tools.Deps{Store: db, Metrics: met}), Metrics: met, Gatherer: registry, Log: slog.New(slog.NewTextHandler(io.Discard, nil))})
+	h := New(Config{Store: db, Auth: authn, Tools: tools.New(tools.Deps{Store: db, Metrics: met}), Metrics: met, Log: slog.New(slog.NewTextHandler(io.Discard, nil))})
 	request := func(method, path string, body any) *httptest.ResponseRecorder {
 		t.Helper()
 		data, err := json.Marshal(body)

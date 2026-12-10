@@ -8,7 +8,7 @@ import (
 func (r *Registry) taskTools() []*tool {
 	return []*tool{
 		{name: "tasks.start", description: "Start a bounded disposable worker beneath this seat. Fresh workspace/session, inherited model/runtime, default no tools. Provide explicit UTF-8 input files and requested artifact paths; no persistent workspace is mounted. request_id is a UUID idempotency key. At most 4 active children and 16 children per parent execution.", mutating: true, allowed: legacyWorkerAllowed,
-			schema: `{"type":"object","properties":{"request_id":{"type":"string"},"prompt":{"type":"string","maxLength":32768},"output_schema":{"type":"object","description":"Optional bounded reference-free JSON Schema subset; see structured task output documentation."},"timeout_seconds":{"type":"integer","minimum":1,"maximum":1200},"tool_names":{"type":"array","items":{"type":"string","enum":["memory.stores","memory.list","memory.read","memory.search","memory.history","work.get","work.list"]}},"input_files":{"type":"array","maxItems":64,"items":{"type":"object","properties":{"path":{"type":"string"},"content":{"type":"string"}},"required":["path","content"],"additionalProperties":false}},"artifact_paths":{"type":"array","maxItems":64,"items":{"type":"string"}}},"required":["request_id","prompt"],"additionalProperties":false}`,
+			schema: runtimeapi.StartTaskToolSchema,
 			handle: func(ctx context.Context, c *Call) (any, error) {
 				var req runtimeapi.TaskRunRequest
 				if err := decode(c, &req); err != nil {
@@ -62,6 +62,9 @@ func (r *Registry) taskTools() []*tool {
 
 func taskSummary(t runtimeapi.TaskRun) any {
 	out := map[string]any{"id": t.ID, "parent_execution_id": t.ParentExecutionID, "state": t.State, "deadline": t.Deadline, "cleaned_at": t.CleanedAt}
+	if t.ExecutionPolicySHA256 != "" {
+		out["execution_policy_sha256"] = t.ExecutionPolicySHA256
+	}
 	if t.Result != nil {
 		out["output"] = clipTaskOutput(t.Result.Output, 8192)
 		out["error"] = t.Result.Error

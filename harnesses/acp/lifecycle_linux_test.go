@@ -52,7 +52,7 @@ func TestRestrictedLifecycleFreshDeliveriesAndPortableCheckpoint(t *testing.T) {
 		if e.Model.ID != "test-model" || e.TokenFile != "/seat/token" || e.RunnerDir == "" {
 			t.Fatal("seat authority changed")
 		}
-		if !strings.Contains(p, "neutral directory") || !strings.Contains(p, "message_id: message") {
+		if !strings.Contains(p, "neutral directory") || !strings.Contains(p, `"message_id":"message"`) {
 			t.Fatal("missing turn context")
 		}
 		if e.Bootstrap.Recovery.Handoff.Objective != "recover" || e.Bootstrap.Recovery.UnknownOperations[0].ID != "unknown" {

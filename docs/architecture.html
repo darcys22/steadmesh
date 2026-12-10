@@ -238,7 +238,7 @@
 <code>POST seats/{id}/probe</code>; <code>GET seats/{id}/probe/{probe}</code>
 </td></tr>
 </table>
-<p>The wire types are in <code>pkg/runtimeapi</code>. Errors are JSON <code>{code, message}</code>, with codes unauthenticated, forbidden, fenced, conflict, not_found, invalid, blocked and unavailable. <code>/healthz</code> (liveness) and <code>/readyz</code> (database reachable) are separate, and <code>/metrics</code> serves Prometheus.</p>
+<p>The wire types are in <code>pkg/runtimeapi</code>. Errors are JSON <code>{code, message}</code>, with codes unauthenticated, forbidden, fenced, conflict, not_found, invalid, blocked and unavailable. <code>/healthz</code> (liveness) and <code>/readyz</code> (database reachable) are separate, and a dedicated scrape listener serves Prometheus at <code>:9090/metrics</code>.</p>
 
 <h2 id="data">Find the team's durable records</h2>
 <p>All durable data is in Postgres (migrations in <code>services/store/migrations</code>), scoped by organisation in every query and index:</p>
