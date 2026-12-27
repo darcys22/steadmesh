@@ -5,7 +5,12 @@
     "platform": {
       "type": "object",
       "properties": {
-        "metricsPort": {"type": "integer", "minimum": 1024, "maximum": 65535, "not": {"const": 8080}}
+        "metricsPort": {"type": "integer", "minimum": 1024, "maximum": 65535, "not": {"const": 8080}},
+        "componentURLs": {
+          "type": "object",
+          "propertyNames": {"enum": ["board", "tasks", "memory", "messages", "delegation", "slack", "human-chat"]},
+          "additionalProperties": {"type": "string"}
+        }
       }
     },
     "representativeGateway": {

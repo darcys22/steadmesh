@@ -29,6 +29,9 @@ func taskToolAllowed(t *runtimeapi.TaskRun, name string) bool {
 
 func (s *server) taskTools(q *seatReq) []runtimeapi.ToolDescriptor {
 	all := s.Tools.List(q.seat, q.org)
+	all = slices.DeleteFunc(all, func(t runtimeapi.ToolDescriptor) bool {
+		return !s.Component.AllowsTool(t.Name)
+	})
 	if q.task == nil {
 		return all
 	}

@@ -42,3 +42,12 @@ seccompProfile:
 {{- end -}}
 {{- end -}}
 {{- end -}}
+
+{{- define "steadmesh.componentURLs.validate" -}}
+{{- range $name, $url := .Values.platform.componentURLs -}}
+{{- $expected := printf "http://steadmesh-%s.%s.svc:8080" $name $.Release.Namespace -}}
+{{- if ne $url $expected -}}
+{{- fail (printf "platform.componentURLs.%s must be %s (the in-cluster component endpoint)" $name $expected) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}

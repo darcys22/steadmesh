@@ -2,6 +2,7 @@ package ingress_test
 
 import (
 	"context"
+	"errors"
 	"io"
 	"log/slog"
 	"testing"
@@ -69,5 +70,19 @@ func TestBindingAuthorisation(t *testing.T) {
 		if n := testutil.ToFloat64(m.IngressEvents.WithLabelValues("slack", result)); n != want {
 			t.Errorf("%s = %v, want %v", result, n, want)
 		}
+	}
+}
+
+func TestSplitIngressRefusesStaleConnection(t *testing.T) {
+	manifest := orgfixture.Manifest(t)
+	fs := &fakeStore{org: &store.Organization{ID: "org", Manifest: *manifest}}
+	sink := &ingress.Sink{OrganizationID: "org", Store: fs, Metrics: metrics.NewUnregistered(), Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	bound := sink.ForDeclaration("slack", manifest.Spec.Connections["slack"])
+	changed := manifest.Spec.Connections["slack"]
+	changed.AccountID = "different-account"
+	fs.org.Manifest.Spec.Connections["slack"] = changed
+	err := bound.Accept(context.Background(), "slack", connectors.InboundEvent{EventID: "old", AccountID: orgfixture.Account, UserID: orgfixture.UserA})
+	if !errors.Is(err, store.ErrConflict) || len(fs.ingested) != 0 {
+		t.Fatalf("stale ingress: %v, events: %+v", err, fs.ingested)
 	}
 }

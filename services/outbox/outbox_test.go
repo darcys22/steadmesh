@@ -71,6 +71,8 @@ func TestSendOutcomes(t *testing.T) {
 			fs := &fakeStore{org: &store.Organization{Manifest: *orgfixture.Manifest(t)}, pending: []store.OutboxItem{{
 				ID: 1, OrganizationID: "org", MessageID: "m", OperationID: "0123456789", Connection: "slack",
 				Binding: "alice", ExternalRef: "D1#171.2", Body: "hi", Attempts: tc.attempts,
+				Adapter: "slack", TargetPinned: true, RecipientAccount: orgfixture.Account,
+				RecipientExternalUser: orgfixture.UserA, RecipientSeat: "rep_a",
 			}}}
 			d := &outbox.Dispatcher{Store: fs, Comms: comms{comm}, Metrics: metrics.NewUnregistered(), Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
 			if _, err := d.DispatchOnce(context.Background()); err != nil {
@@ -83,6 +85,47 @@ func TestSendOutcomes(t *testing.T) {
 			if len(sent) != 1 || sent[0].ExternalUserID != orgfixture.UserA || sent[0].ChannelID != "D1" || sent[0].ThreadRef != "171.2" ||
 				sent[0].IdempotencyKey != "0123456789" {
 				t.Fatalf("sent = %+v", sent)
+			}
+		})
+	}
+}
+
+func TestQueuedRecipientCannotBeRedirected(t *testing.T) {
+	for _, name := range []string{"account", "user", "seat", "adapter", "legacy"} {
+		t.Run(name, func(t *testing.T) {
+			manifest := orgfixture.Manifest(t)
+			item := store.OutboxItem{ID: 1, OrganizationID: "org", MessageID: "m", OperationID: "123456789", Connection: "slack",
+				Binding: "alice", ExternalRef: "D1", Body: "private", Attempts: 1,
+				Adapter: "slack", TargetPinned: true, RecipientAccount: orgfixture.Account,
+				RecipientExternalUser: orgfixture.UserA, RecipientSeat: "rep_a"}
+			switch name {
+			case "account":
+				c := manifest.Spec.Connections["slack"]
+				c.AccountID = "newaccount"
+				manifest.Spec.Connections["slack"] = c
+			case "user":
+				b := manifest.Spec.ChannelBindings["alice"]
+				b.ExternalUserID = orgfixture.UserB
+				manifest.Spec.ChannelBindings["alice"] = b
+			case "seat":
+				b := manifest.Spec.ChannelBindings["alice"]
+				b.Seat = "rep_b"
+				manifest.Spec.ChannelBindings["alice"] = b
+			case "adapter":
+				c := manifest.Spec.Connections["slack"]
+				c.Adapter = "terminal"
+				manifest.Spec.Connections["slack"] = c
+			case "legacy":
+				item.TargetPinned = false
+			}
+			fs := &fakeStore{org: &store.Organization{Manifest: *manifest}, pending: []store.OutboxItem{item}}
+			comm := fakeconn.NewComm()
+			d := &outbox.Dispatcher{Store: fs, Comms: comms{comm}, Metrics: metrics.NewUnregistered(), Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
+			if _, err := d.DispatchOnce(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			if got := fs.resolved; len(got) != 1 || got[0].state != store.OutboxDead || len(comm.Sent()) != 0 {
+				t.Fatalf("redirected/unknown recipient was sent: %+v, %+v", got, comm.Sent())
 			}
 		})
 	}

@@ -74,7 +74,7 @@ variable "timeout_seconds" {
 }
 
 variable "extra_values" {
-  description = "Additional chart values, merged over the module's (top-level keys replace)."
+  description = "Additional chart values, merged over the module's (top-level keys replace). platform.componentURLs is controlled by remote_components."
   type        = any
   default     = {}
 }
@@ -89,4 +89,16 @@ variable "credential_ledger_secret_key" {
   description = "Key within credential_ledger_secret_name containing a base64-encoded 32-byte encryption key. All platform replicas must share the same key."
   type        = string
   default     = "key"
+}
+
+variable "remote_components" {
+  description = "Component roles managed independently with modules/component. Keep a name here while its deployment is stopped; requests fail closed rather than reverting to the core."
+  type        = set(string)
+  default     = []
+  validation {
+    condition = alltrue([
+      for component in var.remote_components : contains(["board", "tasks", "memory", "messages", "delegation", "slack", "human-chat"], component)
+    ])
+    error_message = "remote_components must contain only board, tasks, memory, messages, delegation, slack or human-chat."
+  }
 }

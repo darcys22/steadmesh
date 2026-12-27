@@ -192,7 +192,7 @@ func (r *Registry) replyHuman(ctx context.Context, c *Call, binding, convID, par
 		r.d.Metrics.MessagesRejected.WithLabelValues("not_bound").Inc()
 		return nil, toolErr("forbidden", "this seat is not the representative for binding %q", binding)
 	}
-	sent, err := r.d.Store.ReplyToHuman(ctx, c.fence(), store.HumanReply{OrganizationID: c.Seat.OrganizationID, SeatID: c.Seat.ID,
+	sent, err := r.d.Store.ReplyToHuman(ctx, c.fence(), store.HumanReply{OrganizationID: c.Seat.OrganizationID, SeatID: c.Seat.ID, ManifestDigest: c.Org.Manifest.Digest,
 		Binding: binding, Connection: b.Connection, ConversationID: convID, ParentID: parentID, Body: body})
 	if err != nil {
 		return nil, err

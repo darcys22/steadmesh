@@ -1,0 +1,30 @@
+name: Component deployment
+on:
+  pull_request:
+    paths:
+      - 'charts/platform/**'
+      - 'modules/component/**'
+      - 'modules/platform/**'
+      - '.github/workflows/component-deployment.yml'
+permissions:
+  contents: read
+jobs:
+  independent-components:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/setup-helm@v4
+        with:
+          version: v3.19.0
+      - run: helm lint charts/platform
+      - run: python3 -m unittest discover -s charts/platform/tests -v
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.14.3
+      - run: terraform fmt -check -recursive modules/component
+      - run: terraform -chdir=modules/component init -backend=false
+      - run: terraform -chdir=modules/component validate
+      - run: terraform -chdir=modules/component test
+      - run: terraform -chdir=modules/platform init -backend=false
+      - run: terraform -chdir=modules/platform validate
+      - run: terraform -chdir=modules/platform test

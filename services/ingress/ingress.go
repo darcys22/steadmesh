@@ -9,6 +9,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"reflect"
 
 	"github.com/darcys22/steadmesh/connectors"
 	"github.com/darcys22/steadmesh/pkg/spec"
@@ -29,9 +30,18 @@ type Sink struct {
 	Store          Store
 	Metrics        *metrics.Metrics
 	Log            *slog.Logger
+	connection     string
+	declaration    *spec.Connection
 }
 
 var _ connectors.IngressSink = (*Sink)(nil)
+var _ connectors.DeclarationBoundSink = (*Sink)(nil)
+
+func (s *Sink) ForDeclaration(connection string, declaration spec.Connection) connectors.IngressSink {
+	copy := *s
+	copy.connection, copy.declaration = connection, &declaration
+	return &copy
+}
 
 // Accept implements connectors.IngressSink. Events that no binding authorises
 // are dropped (nil is returned so the adapter does not redeliver them).
@@ -50,6 +60,9 @@ func (s *Sink) Accept(ctx context.Context, connection string, ev connectors.Inbo
 	if !ok {
 		return drop("unknown_connection")
 	}
+	if s.declaration != nil && (connection != s.connection || !reflect.DeepEqual(decl, *s.declaration)) {
+		return fmt.Errorf("%w: ingress component has not synced the committed declaration", store.ErrConflict)
+	}
 	if decl.AccountID != "" && ev.AccountID != decl.AccountID {
 		return drop("unverified_account")
 	}
@@ -66,7 +79,7 @@ func (s *Sink) Accept(ctx context.Context, connection string, ev connectors.Inbo
 		return fmt.Errorf("representative %s: %w", binding.Seat, err)
 	}
 	res, err := s.Store.IngestHuman(ctx, store.HumanMessage{
-		OrganizationID: s.OrganizationID, Connection: connection, Binding: bindingKey, ExternalUserID: ev.UserID,
+		OrganizationID: s.OrganizationID, Connection: connection, Binding: bindingKey, ExternalUserID: ev.UserID, ManifestDigest: org.Manifest.Digest,
 		ExternalRef: store.ExternalRef(ev.ChannelID, ev.ThreadRef), EventID: eventID, RepresentativeID: rep.ID, Body: ev.Text,
 	})
 	if err != nil {

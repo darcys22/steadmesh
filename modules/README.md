@@ -9,6 +9,7 @@ Modules are usable straight from GitHub, pinned to a release, for example
 | Module | What it does |
 | --- | --- |
 | `platform` | Installs a published release into an existing cluster: the control-plane and organisation namespaces, Postgres, and the platform chart from `oci://ghcr.io/darcys22/steadmesh/charts` with images from `ghcr.io/darcys22/steadmesh`. Outputs the namespaces, the seat image per harness, and how to open the console when `enable_console` is set. Configure the kubernetes and helm providers in the caller. |
+| `component` | Independently manages one board, task tracker, memory, messages, delegation, human-chat or Slack Deployment and private Service. Uses the existing platform database and namespace. Set replicas to zero without deleting durable state. See [deployment guide](../docs/component-deployment.md). |
 | `postgres` | A single-instance Postgres plus the `steadmesh-db` Secret (key `url`) that the chart reads. Fine for trials and small installs; use a managed database in production. |
 
 ## Composing an organisation

@@ -130,6 +130,13 @@ type IngressSink interface {
 	Accept(ctx context.Context, connection string, ev InboundEvent) error
 }
 
+// DeclarationBoundSink accepts events only from the specified committed
+// connection definition; it prevents an asynchronously reconciled component
+// using a stale adapter identity after the connection is reassigned.
+type DeclarationBoundSink interface {
+	ForDeclaration(connection string, declaration spec.Connection) IngressSink
+}
+
 // OutboundMessage is a reply to a human through a channel binding.
 type OutboundMessage struct {
 	ExternalUserID string

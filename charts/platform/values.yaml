@@ -58,6 +58,10 @@ controller:
 
 platform:
   replicas: 1
+  # Optional RPC destinations independently managed by modules/component.
+  # Omit a component to run its tools locally; keep a destination configured
+  # while its deployment is scaled to zero to prevent local fallback.
+  componentURLs: {}
   # Dedicated Prometheus scrape listener on the platform ClusterIP Service.
   metricsPort: 9090
   resources:
