@@ -15,12 +15,15 @@
     <span class="org-name">{{or .Org.DisplayName .Org.Key}}</span>
     <span class="chip {{tone .Ready}}" title="The organisation's OperationalReady condition">{{if eq .Ready "True"}}operational{{else if eq .Ready "False"}}not ready{{else}}readiness unknown{{end}}</span>
     {{end}}
-    <span class="ro" title="The console never changes the organisation">read-only</span>
+    <span class="ro" title="Trusted Kubernetes operator console. Never expose this view publicly.">read-only operator view</span>
   </div>
   {{with .H}}
   <nav class="tabs" aria-label="Views">
     <a href="/orgs/{{.Org.ID}}"{{if eq .Tab "organisation"}} aria-current="page"{{end}}>Organisation</a>
-    <a href="/orgs/{{.Org.ID}}/work"{{if eq .Tab "work"}} aria-current="page"{{end}}>Work</a>
+    <a href="/orgs/{{.Org.ID}}/board"{{if eq .Tab "board"}} aria-current="page"{{end}}>Board</a>
+    <a href="/orgs/{{.Org.ID}}/tasks"{{if eq .Tab "tasks"}} aria-current="page"{{end}}>Tasks</a>
+    <a href="/orgs/{{.Org.ID}}/memory"{{if eq .Tab "memory"}} aria-current="page"{{end}}>Memory</a>
+    <a href="/orgs/{{.Org.ID}}/conversations"{{if eq .Tab "conversations"}} aria-current="page"{{end}}>Conversations</a>
     <a href="/orgs/{{.Org.ID}}/activity"{{if eq .Tab "activity"}} aria-current="page"{{end}}>Activity</a>
     <a href="/orgs/{{.Org.ID}}/readiness"{{if eq .Tab "readiness"}} aria-current="page"{{end}}>Readiness</a>
   </nav>

@@ -13,6 +13,8 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
@@ -52,6 +54,8 @@ func envDuration(key string, def time.Duration) time.Duration {
 }
 
 type config struct {
+	consoleProjectCompartments                                                                string
+	consoleReviewPrivateChats                                                                 bool
 	component, componentURLs                                                                  string
 	credentialLedgerKey                                                                       string
 	representativeConfigFile, representativeListenAddr                                        string
@@ -73,6 +77,9 @@ func main() {
 	flag.StringVar(&c.metricsListenAddr, "metrics-listen-addr", env("METRICS_LISTEN_ADDR", ":9090"), "dedicated Prometheus scrape address (empty disables scraping)")
 	flag.StringVar(&c.controllerUser, "controller-username", env("CONTROLLER_USERNAME", "system:serviceaccount:steadmesh-system:steadmesh-controller"),
 		"the only identity accepted on /internal/v1")
+	flag.StringVar(&c.consoleProjectCompartments, "console-project-compartments", env("CONSOLE_PROJECT_COMPARTMENTS", ""), "comma-separated additional classified compartments for shared project review; default compartment is always allowed")
+	privateChats, _ := strconv.ParseBool(env("CONSOLE_REVIEW_PRIVATE_CHATS", "false"))
+	flag.BoolVar(&c.consoleReviewPrivateChats, "console-review-private-chats", privateChats, "allow trusted console operators to review private human and external conversations")
 	flag.StringVar(&c.consoleUser, "console-username", env("CONSOLE_USERNAME", ""),
 		"the only identity accepted on the read-only /console/v1 API; empty disables the console API")
 	flag.StringVar(&c.secretsNamespace, "secrets-namespace", env("SECRETS_NAMESPACE", "steadmesh-system"), "namespace of k8s: secret references")
@@ -201,11 +208,13 @@ func run(c config, log *slog.Logger) error {
 		)
 	}
 	p := platform.New(ctx, platform.Options{
-		Component:       role,
-		ComponentRoutes: routes,
-		Store:           st,
-		Auth:            auth.NewTokenReview(kube, st, c.controllerUser, c.consoleUser),
-		Console:         c.consoleUser != "",
+		Component:                  role,
+		ComponentRoutes:            routes,
+		Store:                      st,
+		Auth:                       auth.NewTokenReview(kube, st, c.controllerUser, c.consoleUser),
+		Console:                    c.consoleUser != "",
+		ConsoleProjectCompartments: parseCompartments(c.consoleProjectCompartments),
+		ConsoleReviewPrivateChats:  c.consoleReviewPrivateChats,
 		Factories: connections.Factories{
 			Communication: map[string]func(connectors.Config) (connectors.Communication, error){"slack": slack.New, "terminal": terminal.New},
 			Tracker:       map[string]func(connectors.Config) (connectors.Tracker, error){"linear": linear.New, "github": github.New, "browser_session": browsersession.New},
@@ -249,4 +258,14 @@ func run(c config, log *slog.Logger) error {
 	}
 	p.Wait()
 	return err
+}
+
+func parseCompartments(raw string) []string {
+	out := []string{}
+	for _, key := range strings.Split(raw, ",") {
+		if key = strings.TrimSpace(key); key != "" {
+			out = append(out, key)
+		}
+	}
+	return out
 }

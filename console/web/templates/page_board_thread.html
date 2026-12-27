@@ -1,0 +1,28 @@
+{{define "title"}}{{or .P.Thread.Subject "Discussion"}} · Board{{end}}
+{{define "content"}}
+<div class="page-head">
+  <p class="crumb"><a href="{{.Base}}">Message board</a> / thread</p>
+  <h1>{{or .P.Thread.Subject "Discussion"}}</h1>
+  <p class="meta">Project store <code>{{.P.Thread.Store}}</code> · thread <code>{{short .P.Thread.ID}}</code></p>
+</div>
+<div class="thread">
+  <article class="card message collaboration-note">
+    <header>
+      <strong>{{.P.Thread.Author}}</strong>
+      <time datetime="{{stamp .P.Thread.CreatedAt}}" title="{{stamp .P.Thread.CreatedAt}}">{{ago .Now .P.Thread.CreatedAt}}</time>
+    </header>
+    <p class="body">{{.P.Thread.Body}}</p>
+  </article>
+  <h2>Replies</h2>
+  {{range .P.Posts}}
+  <article class="card message collaboration-note">
+    <header>
+      <strong>{{.Author}}</strong>
+      <time datetime="{{stamp .CreatedAt}}" title="{{stamp .CreatedAt}}">{{ago $.Now .CreatedAt}}</time>
+    </header>
+    <p class="body">{{.Body}}</p>
+  </article>
+  {{else}}<p class="empty">No replies on this page.</p>{{end}}
+  {{with .NextURL}}<nav class="pagination" aria-label="Thread replies"><a href="{{.}}" rel="next">Next replies →</a></nav>{{end}}
+</div>
+{{end}}

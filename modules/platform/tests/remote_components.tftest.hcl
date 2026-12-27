@@ -53,3 +53,16 @@ run "invalid_component" {
   }
   expect_failures = [var.remote_components]
 }
+
+run "operator_review_policy" {
+  command = plan
+  variables {
+    enable_console               = true
+    console_review_private_chats = true
+    console_project_compartments = ["engineering"]
+  }
+  assert {
+    condition     = yamldecode(helm_release.platform.values[0]).console.reviewPrivateChats == true && contains(yamldecode(helm_release.platform.values[0]).console.projectCompartments, "engineering")
+    error_message = "Project review scope and private-chat opt-in must reach the core chart."
+  }
+}

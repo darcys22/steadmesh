@@ -22,10 +22,12 @@ class ComponentChartTest(unittest.TestCase):
         if cls.helm is None:
             raise RuntimeError("Helm is required for component chart render tests")
 
-    def render(self, component_urls=None, error=None):
+    def render(self, component_urls=None, error=None, console=None):
         with tempfile.TemporaryDirectory() as directory:
             values = Path(directory) / "values.json"
             config = {} if component_urls is None else {"platform": {"componentURLs": component_urls}}
+            if console is not None:
+                config['console'] = console
             values.write_text(json.dumps(config))
             result = subprocess.run(
                 [self.helm, "template", "test", str(CHART), "--namespace", NAMESPACE, "-f", str(values)],
@@ -62,6 +64,15 @@ class ComponentChartTest(unittest.TestCase):
         rendered = self.render(urls)
         self.assertEqual(self.routing(rendered), urls)
         self.assertNotIn("type: Recreate", rendered)
+
+    def test_console_review_is_explicit(self):
+        disabled = self.render(console={"enabled": True})
+        self.assertRegex(disabled, r'name: CONSOLE_REVIEW_PRIVATE_CHATS\n\s+value: "false"')
+        self.assertRegex(disabled, r'name: CONSOLE_PROJECT_COMPARTMENTS\n\s+value: ""')
+        enabled = self.render(console={"enabled": True, "reviewPrivateChats": True, "projectCompartments": ["engineering", "research"]})
+        self.assertRegex(enabled, r'name: CONSOLE_REVIEW_PRIVATE_CHATS\n\s+value: "true"')
+        self.assertRegex(enabled, r'name: CONSOLE_PROJECT_COMPARTMENTS\n\s+value: "engineering,research"')
+        self.render(console={"enabled": True, "projectCompartments": ["*"]}, error="projectCompartments")
 
     def test_rejects_invalid_routes(self):
         self.render({"unrecognized": "http://localhost:8080"}, error="unrecognized")

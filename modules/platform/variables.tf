@@ -102,3 +102,15 @@ variable "remote_components" {
     error_message = "remote_components must contain only board, tasks, memory, messages, delegation, slack or human-chat."
   }
 }
+
+variable "console_project_compartments" {
+  description = "Additional named confidentiality compartments whose shared project board, task and note records may be reviewed by the trusted operator console."
+  type        = set(string)
+  default     = []
+}
+
+variable "console_review_private_chats" {
+  description = "Allow trusted console operators to review private human and external conversation records. Off by default."
+  type        = bool
+  default     = false
+}

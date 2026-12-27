@@ -61,6 +61,10 @@ spec:
             # Serve the read-only /console/v1 API to the console only.
             - name: CONSOLE_USERNAME
               value: "system:serviceaccount:{{ .Release.Namespace }}:steadmesh-console"
+            - name: CONSOLE_PROJECT_COMPARTMENTS
+              value: {{ join "," .Values.console.projectCompartments | quote }}
+            - name: CONSOLE_REVIEW_PRIVATE_CHATS
+              value: {{ .Values.console.reviewPrivateChats | toString | quote }}
             {{- end }}
             - name: SECRETS_NAMESPACE
               valueFrom:

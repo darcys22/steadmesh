@@ -48,7 +48,9 @@ type Options struct {
 	RetryBackoff time.Duration
 	// Console serves the read-only console API; Auth must accept the console
 	// identity.
-	Console bool
+	Console                    bool
+	ConsoleProjectCompartments []string
+	ConsoleReviewPrivateChats  bool
 	// Credential refresh policy; zero values take the connections defaults.
 	CredentialRefresh  time.Duration
 	CredentialGrace    time.Duration
@@ -121,7 +123,8 @@ func New(ctx context.Context, o Options) *Platform {
 		MetricsHandler: scrape,
 		Handler: api.New(api.Config{Store: o.Store, Auth: o.Auth, Tools: reg, Connections: conns, Metrics: m,
 			Credentials: creds, Log: o.Log, Console: o.Console, RetirementGrace: o.RetirementGrace,
-			Component: o.Component, ComponentRoutes: o.ComponentRoutes}),
+			Component: o.Component, ComponentRoutes: o.ComponentRoutes,
+			ConsoleProjectCompartments: o.ConsoleProjectCompartments, ConsoleReviewPrivateChats: o.ConsoleReviewPrivateChats}),
 		Connections: conns,
 		Credentials: creds,
 		opts:        o,

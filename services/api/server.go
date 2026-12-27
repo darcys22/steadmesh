@@ -40,7 +40,9 @@ type Config struct {
 	Log         *slog.Logger
 	// Console registers the read-only console API (/console/v1). It is off
 	// unless the platform is started with a console identity.
-	Console bool
+	Console                    bool
+	ConsoleProjectCompartments []string
+	ConsoleReviewPrivateChats  bool
 	// PollInterval is how often a waiting inbox request re-checks the queue.
 	PollInterval time.Duration
 	// RetirementGrace bounds the wind-down of a seat removed from the

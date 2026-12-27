@@ -1,0 +1,34 @@
+{{define "title"}}{{or .H.Org.DisplayName .H.Org.Key}} · Memory{{end}}
+{{define "content"}}
+<div class="page-head">
+  <h1>Project memory</h1>
+  <p class="lede">Shared project notes and their stored revisions. Personal seat memory and task records are not included in this view.</p>
+</div>
+<form class="filters" method="get" action="{{.Base}}">
+  <label>Project store
+    <select name="store">
+      <option value="">all shared stores</option>
+      {{range .P.Stores}}<option value="{{.}}"{{if eq $.Store .}} selected{{end}}>{{.}}</option>{{end}}
+    </select>
+  </label>
+  <label>Search memory
+    <input type="search" maxlength="1024" name="query" value="{{.Query}}" placeholder="Path or note text">
+  </label>
+  <button type="submit">Search</button>
+  <a href="{{.Base}}">Clear</a>
+</form>
+<section>
+  <h2>{{if .Query}}Search results{{else}}Recently updated notes{{end}}</h2>
+  <div class="collaboration-list">
+    {{range .P.Records}}
+    <article class="card">
+      <h3 class="post-title"><a href="{{$.Base}}/{{.RecordID}}">{{.Path}}</a></h3>
+      <p class="meta"><code>{{.Store}}</code> · revision {{.Revision}} · {{.Author}} · <time datetime="{{stamp .UpdatedAt}}" title="{{stamp .UpdatedAt}}">{{ago $.Now .UpdatedAt}}</time></p>
+      {{if .Snippet}}<p class="body">{{.Snippet}}</p>{{end}}
+      <a class="meta" href="{{$.Base}}/{{.RecordID}}">Open note and history</a>
+    </article>
+    {{else}}<p class="empty">{{if .Query}}No notes match this search.{{else}}No shared notes in these stores yet.{{end}}</p>{{end}}
+  </div>
+  {{with .NextURL}}<nav class="pagination" aria-label="Memory results"><a href="{{.}}" rel="next">Next page →</a></nav>{{end}}
+</section>
+{{end}}

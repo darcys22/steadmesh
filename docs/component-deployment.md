@@ -153,6 +153,30 @@ checked by the tool service. Slack and terminal continue using their declared
 human authentication. Users and agents should connect to the core endpoint,
 not bypass it or expose component Services through an Ingress.
 
+## Human review console
+
+Enable the existing read-only web console in the persistent platform root:
+
+```hcl
+enable_console               = true
+console_review_private_chats = true
+console_project_compartments = ["engineering"]
+```
+
+The additional compartments and private-chat review are optional, explicit
+settings. Without them, the console browses active shared stores in the
+default compartment and excludes private human/external conversations.
+The Board, Tasks, Memory and Conversations tabs read durable records without
+running a seat or starting a tool component. Memory shows shared notes and
+their revisions, never personal-store contents. The console is intended for
+trusted operators with Kubernetes port-forward permission, not an unauthenticated
+public web portal or per-human conversation login. Other operator observability
+records may contain text an agent copied from private context; these controls
+are not a replacement for restricting access to trusted operators.
+
+Open it using `orgctl console` with your explicit cluster context, or the
+existing console port-forward. No new public endpoint is needed.
+
 ## Pause, resume and upgrade
 
 Change `replicas` to zero in the root of a role you want to stop and apply

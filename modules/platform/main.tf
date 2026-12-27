@@ -88,7 +88,9 @@ resource "helm_release" "platform" {
       netprobeImage = "${local.images.seat_fake}:${local.tag}"
     }
     console = {
-      enabled = var.enable_console
+      enabled             = var.enable_console
+      projectCompartments = var.console_project_compartments
+      reviewPrivateChats  = var.console_review_private_chats
     }
     egress = {
       enabled = var.enable_egress
