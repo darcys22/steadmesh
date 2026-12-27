@@ -18,6 +18,7 @@ import (
 	"github.com/darcys22/steadmesh/pkg/runtimeapi"
 	"github.com/darcys22/steadmesh/pkg/spec"
 	"github.com/darcys22/steadmesh/services/auth"
+	"github.com/darcys22/steadmesh/services/components"
 	"github.com/darcys22/steadmesh/services/connections"
 	"github.com/darcys22/steadmesh/services/policy"
 	"github.com/darcys22/steadmesh/services/store"
@@ -174,8 +175,15 @@ func (s *server) listTools(w http.ResponseWriter, _ *http.Request, q *seatReq) {
 
 func (s *server) callTool(w http.ResponseWriter, r *http.Request, q *seatReq) {
 	name := r.PathValue("name")
+	if !s.Component.AllowsTool(name) {
+		writeError(w, http.StatusNotFound, "not_found", "tool is not hosted by this component")
+		return
+	}
 	if q.task != nil && !taskToolAllowed(q.task, name) {
 		writeError(w, http.StatusForbidden, "forbidden", "tool is not delegated to this worker")
+		return
+	}
+	if s.Component.IsCore() && s.routeComponent(w, r, components.ToolRole(name)) {
 		return
 	}
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBody))

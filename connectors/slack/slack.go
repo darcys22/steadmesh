@@ -314,10 +314,7 @@ func (a *Adapter) Send(ctx context.Context, msg connectors.OutboundMessage) (str
 		return "", fmt.Errorf("%w: empty message text", connectors.ErrPermanent)
 	}
 	channel := msg.ChannelID
-	if channel == "" {
-		if msg.ExternalUserID == "" {
-			return "", fmt.Errorf("%w: no channel or user to send to", connectors.ErrPermanent)
-		}
+	if msg.ExternalUserID != "" {
 		ch, _, _, err := a.api.OpenConversationContext(ctx, &slack.OpenConversationParameters{
 			Users: []string{msg.ExternalUserID}, ReturnIM: true,
 		})
@@ -330,7 +327,12 @@ func (a *Adapter) Send(ctx context.Context, msg connectors.OutboundMessage) (str
 			}
 			return "", err
 		}
+		if ch.ID == "" || (channel != "" && channel != ch.ID) {
+			return "", fmt.Errorf("%w: cached channel does not match recipient's direct message", connectors.ErrPermanent)
+		}
 		channel = ch.ID
+	} else if channel == "" {
+		return "", fmt.Errorf("%w: no channel or user to send to", connectors.ErrPermanent)
 	}
 	opts := []slack.MsgOption{slack.MsgOptionText(msg.Text, false)}
 	if isThreadTS(msg.ThreadRef) && msg.ThreadRef != channel {

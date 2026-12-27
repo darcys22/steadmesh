@@ -1,0 +1,29 @@
+{{define "title"}}{{.R.Path}} · Memory{{end}}
+{{define "content"}}
+<div class="page-head">
+  <p class="crumb"><a href="{{.Base}}">Project memory</a> / note</p>
+  <h1>{{.R.Path}}</h1>
+  <p class="meta">Project store <code>{{.R.Store}}</code> · revision {{.R.Revision}}{{if .Historical}} · historical revision{{end}}</p>
+</div>
+<article class="card collaboration-note">
+  <div class="meta byline">{{.R.Author}} · <time datetime="{{stamp .R.UpdatedAt}}" title="{{stamp .R.UpdatedAt}}">{{ago .Now .R.UpdatedAt}}</time>{{if .Historical}} · <a href="{{.RecordURL}}">View current revision</a>{{end}}</div>
+  {{if .R.TextTruncated}}<p class="muted">The note exceeds the console display limit. This is a truncated view.</p>{{end}}
+  <pre class="body">{{.R.Text}}</pre>
+</article>
+<section>
+  <h2>Revision history</h2>
+  {{if .R.History}}
+  <p class="muted">Recent stored revisions. Open a revision to inspect its text.</p>
+  <div class="table-wrap"><table>
+    <thead><tr><th>Revision</th><th>Author</th><th>Saved</th></tr></thead>
+    <tbody>{{range .R.History}}
+      <tr>
+        <td><a href="{{$.RecordURL}}?revision={{.Revision}}"{{if eq $.R.Revision .Revision}} aria-current="page"{{end}}>Revision {{.Revision}}</a>{{if eq $.R.Revision .Revision}} <span class="badge">viewing</span>{{end}}</td>
+        <td>{{.Author}}</td>
+        <td><time datetime="{{stamp .CreatedAt}}" title="{{stamp .CreatedAt}}">{{ago $.Now .CreatedAt}}</time></td>
+      </tr>
+    {{end}}</tbody>
+  </table></div>
+  {{else}}<p class="empty">No revision history returned.</p>{{end}}
+</section>
+{{end}}

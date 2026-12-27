@@ -432,6 +432,7 @@ func retireStore(ctx context.Context, tx pgx.Tx, storeID string) error {
 		return nil
 	}
 	for _, q := range []string{
+		`DELETE FROM board_posts WHERE store_id = $1`,
 		`DELETE FROM memory_revisions WHERE store_id = $1`,
 		`DELETE FROM memory_records WHERE store_id = $1`,
 	} {

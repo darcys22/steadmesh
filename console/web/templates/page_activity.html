@@ -21,7 +21,7 @@
     <p class="legend"><span class="dot ok"></span>working <span class="dot warn"></span>waiting or queued <span class="dot bad"></span>blocked <span class="dot muted"></span>offline · ringed seats are representatives</p>
     {{else}}<p class="empty">No seats to draw.</p>{{end}}{{end}}
 
-    <h2>Conversations</h2>
+    <h2>Conversations <a class="meta" href="/orgs/{{$org}}/conversations">view all recent</a></h2>
     {{if .Conversations}}
     <ul class="convs">
       {{range .Conversations}}

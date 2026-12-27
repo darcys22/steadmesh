@@ -61,6 +61,12 @@ func New(cfg Config) (http.Handler, error) {
 	mux.HandleFunc("GET /orgs/{id}", s.organization)
 	mux.HandleFunc("GET /orgs/{id}/grid", s.grid)
 	mux.HandleFunc("GET /orgs/{id}/work", s.work)
+	mux.HandleFunc("GET /orgs/{id}/tasks", s.work)
+	mux.HandleFunc("GET /orgs/{id}/board", s.board)
+	mux.HandleFunc("GET /orgs/{id}/board/{thread}", s.boardThread)
+	mux.HandleFunc("GET /orgs/{id}/memory", s.memory)
+	mux.HandleFunc("GET /orgs/{id}/memory/{record}", s.memoryRecord)
+	mux.HandleFunc("GET /orgs/{id}/conversations", s.conversations)
 	mux.HandleFunc("GET /orgs/{id}/activity", s.activity)
 	mux.HandleFunc("GET /orgs/{id}/stream", s.stream)
 	mux.HandleFunc("GET /orgs/{id}/readiness", s.readiness)
@@ -110,6 +116,7 @@ func (s *server) render(w http.ResponseWriter, r *http.Request, page string, dat
 		return
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
 	_, _ = buf.WriteTo(w)
 }
 
@@ -122,6 +129,10 @@ func (s *server) fragment(name string, data any) (string, error) {
 func (s *server) fail(w http.ResponseWriter, r *http.Request, err error) {
 	if errors.Is(err, ErrNotFound) {
 		http.Error(w, "not found", http.StatusNotFound)
+		return
+	}
+	if errors.Is(err, ErrBadRequest) {
+		http.Error(w, "invalid filter, revision or page cursor", http.StatusBadRequest)
 		return
 	}
 	s.Log.ErrorContext(r.Context(), "console request failed", "path", r.URL.Path, "error", err)
@@ -245,7 +256,7 @@ func (s *server) grid(w http.ResponseWriter, r *http.Request) {
 
 func (s *server) work(w http.ResponseWriter, r *http.Request) {
 	ctx, orgID := r.Context(), r.PathValue("id")
-	st, err := s.loadOrg(ctx, orgID, "work")
+	st, err := s.loadOrg(ctx, orgID, "tasks")
 	if err != nil {
 		s.fail(w, r, err)
 		return
@@ -389,12 +400,12 @@ func (s *server) conversation(w http.ResponseWriter, r *http.Request) {
 	}
 	data := map[string]any{"D": d, "Now": s.Now()}
 	if orgID := r.URL.Query().Get("org"); orgID != "" {
-		st, err := s.loadOrg(ctx, orgID, "activity")
+		h, err := s.loadOrgHeader(ctx, orgID, "conversations")
 		if err != nil {
 			s.fail(w, r, err)
 			return
 		}
-		data["H"] = st.orgHeader
+		data["H"] = h
 	}
 	s.render(w, r, "conversation", data)
 }

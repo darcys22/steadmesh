@@ -18,6 +18,7 @@ import (
 	"github.com/darcys22/steadmesh/connectors"
 	"github.com/darcys22/steadmesh/pkg/runtimeapi"
 	"github.com/darcys22/steadmesh/services/auth"
+	"github.com/darcys22/steadmesh/services/components"
 	"github.com/darcys22/steadmesh/services/connections"
 	"github.com/darcys22/steadmesh/services/credentials"
 	"github.com/darcys22/steadmesh/services/metrics"
@@ -27,17 +28,21 @@ import (
 
 // Config holds the server's dependencies.
 type Config struct {
-	Store       *store.Store
-	Auth        auth.Authenticator
-	Tools       *tools.Registry
-	Connections *connections.Manager
+	Component       components.Role
+	ComponentRoutes components.Routes
+	Store           *store.Store
+	Auth            auth.Authenticator
+	Tools           *tools.Registry
+	Connections     *connections.Manager
 	// Credentials delivers sandbox credentials (access profiles).
 	Credentials *credentials.Registry
 	Metrics     *metrics.Metrics
 	Log         *slog.Logger
 	// Console registers the read-only console API (/console/v1). It is off
 	// unless the platform is started with a console identity.
-	Console bool
+	Console                    bool
+	ConsoleProjectCompartments []string
+	ConsoleReviewPrivateChats  bool
 	// PollInterval is how often a waiting inbox request re-checks the queue.
 	PollInterval time.Duration
 	// RetirementGrace bounds the wind-down of a seat removed from the
@@ -45,7 +50,10 @@ type Config struct {
 	RetirementGrace time.Duration
 }
 
-type server struct{ Config }
+type server struct {
+	Config
+	proxies map[components.Role]http.Handler
+}
 
 const maxBody = 1 << 20
 
@@ -54,7 +62,12 @@ func New(cfg Config) http.Handler {
 	if cfg.PollInterval == 0 {
 		cfg.PollInterval = 500 * time.Millisecond
 	}
-	s := &server{cfg}
+	s := &server{Config: cfg, proxies: map[components.Role]http.Handler{}}
+	if cfg.Component.IsCore() {
+		for role, url := range cfg.ComponentRoutes {
+			s.proxies[role] = componentProxy(url, role)
+		}
+	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET "+runtimeapi.PathHealthz, func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
@@ -62,9 +75,34 @@ func New(cfg Config) http.Handler {
 	mux.HandleFunc("GET "+runtimeapi.PathReadyz, s.readyz)
 
 	seat := func(pattern string, h seatHandler) { mux.Handle(pattern, s.seatAuth(h)) }
+	if !cfg.Component.IsCore() {
+		switch cfg.Component {
+		case components.HumanChat:
+			mux.HandleFunc(runtimeapi.PathChannels+"{org}/{connection}/{rest...}", s.channel)
+		case components.Slack:
+		default:
+			seat("GET "+runtimeapi.PathTools, s.listTools)
+			seat("POST "+runtimeapi.PathToolCall+"{name}", s.callTool)
+			if cfg.Component == components.Delegation {
+				s.registerTaskRuns(seat)
+				s.registerNativePools(seat)
+			}
+		}
+		mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
+			writeError(w, http.StatusNotFound, "not_found", "no such endpoint on this component")
+		})
+		return s.observe(mux)
+	}
 	s.registerConnectorApprovals(mux)
-	s.registerTaskRuns(seat)
-	s.registerNativePools(seat)
+	delegation := func(pattern string, h seatHandler) {
+		seat(pattern, func(w http.ResponseWriter, r *http.Request, q *seatReq) {
+			if !s.routeComponent(w, r, components.Delegation) {
+				h(w, r, q)
+			}
+		})
+	}
+	s.registerTaskRuns(delegation)
+	s.registerNativePools(delegation)
 	seat("POST "+runtimeapi.PathLeaseAcquire, s.leaseAcquire)
 	seat("POST "+runtimeapi.PathLeaseRenew, s.leaseRenew)
 	seat("POST "+runtimeapi.PathLeaseRelease, s.leaseRelease)
@@ -115,7 +153,25 @@ func New(cfg Config) http.Handler {
 // channel forwards a human's request to a dial-in communication adapter.
 func (s *server) channel(w http.ResponseWriter, r *http.Request) {
 	org, conn := r.PathValue("org"), r.PathValue("connection")
-	comm, err := s.Connections.Communication(org, conn)
+	o, err := s.Store.Organization(r.Context(), org)
+	if err != nil {
+		writeError(w, http.StatusServiceUnavailable, "unavailable", "connection is not available")
+		return
+	}
+	declared, ok := o.Manifest.Spec.Connections[conn]
+	if !ok {
+		writeError(w, http.StatusServiceUnavailable, "unavailable", "connection is not available")
+		return
+	}
+	if s.Component.IsCore() {
+		if s.routeComponent(w, r, components.AdapterRole(declared.Adapter)) {
+			return
+		}
+	} else if s.Component.Adapter() != declared.Adapter {
+		writeError(w, http.StatusNotFound, "not_found", "no such channel on this component")
+		return
+	}
+	comm, err := s.Connections.CommunicationForDeclaration(org, conn, declared)
 	if errors.Is(err, connections.ErrNotConfigured) {
 		writeError(w, http.StatusServiceUnavailable, "unavailable", "connection is not available")
 		return

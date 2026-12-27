@@ -20,6 +20,9 @@ terraform {
 
 locals {
   tag = coalesce(var.image_tag, var.steadmesh_version)
+  component_urls = {
+    for component in var.remote_components : component => "http://steadmesh-${component}.${var.system_namespace}.svc:8080"
+  }
   images = {
     controller      = "${var.image_registry}/controller"
     platform        = "${var.image_registry}/platform"
@@ -85,7 +88,9 @@ resource "helm_release" "platform" {
       netprobeImage = "${local.images.seat_fake}:${local.tag}"
     }
     console = {
-      enabled = var.enable_console
+      enabled             = var.enable_console
+      projectCompartments = var.console_project_compartments
+      reviewPrivateChats  = var.console_review_private_chats
     }
     egress = {
       enabled = var.enable_egress
@@ -93,5 +98,8 @@ resource "helm_release" "platform" {
     retirement = {
       grace = var.seat_retirement_grace
     }
-  }, var.extra_values))]
+    }, var.extra_values, {
+    # Preserve other platform overrides without dropping the remote routing map.
+    platform = merge(try(var.extra_values.platform, {}), { componentURLs = local.component_urls })
+  }))]
 }

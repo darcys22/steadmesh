@@ -160,6 +160,7 @@ func (s *Store) SendSeatMessage(ctx context.Context, f Fence, in SeatMessage) (*
 
 // HumanReply is an outbound message from a representative to its bound human.
 type HumanReply struct {
+	ManifestDigest string
 	OrganizationID string
 	SeatID         string
 	Binding        string
@@ -176,6 +177,24 @@ type HumanReply struct {
 func (s *Store) ReplyToHuman(ctx context.Context, f Fence, in HumanReply) (*Sent, error) {
 	out := &Sent{MessageID: uuid.NewString()}
 	err := s.inTx(ctx, func(tx pgx.Tx) error {
+		var digest, adapter, account, externalUser, recipientSeat, connection, senderSeat string
+		err := tx.QueryRow(ctx, `SELECT o.active_revision,
+			COALESCE(o.manifest->'spec'->'connections'->$3::text->>'adapter', ''),
+			COALESCE(o.manifest->'spec'->'connections'->$3::text->>'account_id', ''),
+			COALESCE(o.manifest->'spec'->'channel_bindings'->$4::text->>'external_user_id', ''),
+			COALESCE(o.manifest->'spec'->'channel_bindings'->$4::text->>'seat', ''),
+			COALESCE(o.manifest->'spec'->'channel_bindings'->$4::text->>'connection', ''), s.key
+			FROM organizations o JOIN seats s ON s.organization_id = o.id AND s.id = $2
+			WHERE o.id = $1 AND o.deleted_at IS NULL FOR SHARE OF o`,
+			in.OrganizationID, in.SeatID, in.Connection, in.Binding).
+			Scan(&digest, &adapter, &account, &externalUser, &recipientSeat, &connection, &senderSeat)
+		if err != nil {
+			return notFound(err)
+		}
+		if (in.ManifestDigest != "" && digest != in.ManifestDigest) || adapter == "" ||
+			externalUser == "" || connection != in.Connection || recipientSeat != senderSeat {
+			return ErrConflict
+		}
 		if err := checkFence(ctx, tx, f); err != nil {
 			return err
 		}
@@ -208,8 +227,9 @@ func (s *Store) ReplyToHuman(ctx context.Context, f Fence, in HumanReply) (*Sent
 			"binding:"+in.Binding, f.Generation); err != nil {
 			return err
 		}
-		_, err := tx.Exec(ctx, `INSERT INTO outbox (organization_id, message_id, connection) VALUES ($1, $2, $3)`,
-			in.OrganizationID, out.MessageID, in.Connection)
+		_, err = tx.Exec(ctx, `INSERT INTO outbox (organization_id, message_id, connection, adapter, target_pinned,
+			recipient_account, recipient_external_user, recipient_seat) VALUES ($1, $2, $3, $4, true, $5, $6, $7)`,
+			in.OrganizationID, out.MessageID, in.Connection, adapter, account, externalUser, recipientSeat)
 		return err
 	})
 	if err != nil {
@@ -256,6 +276,7 @@ func humanConversation(ctx context.Context, tx pgx.Tx, orgID, binding, ref, repI
 
 // HumanMessage is a verified inbound event for a representative.
 type HumanMessage struct {
+	ManifestDigest string
 	OrganizationID string
 	Connection     string
 	Binding        string
@@ -281,6 +302,16 @@ type Ingested struct {
 func (s *Store) IngestHuman(ctx context.Context, in HumanMessage) (*Ingested, error) {
 	out := &Ingested{MessageID: uuid.NewString()}
 	err := s.inTx(ctx, func(tx pgx.Tx) error {
+		if in.ManifestDigest != "" {
+			var digest string
+			if err := tx.QueryRow(ctx, `SELECT active_revision FROM organizations
+				WHERE id = $1 AND deleted_at IS NULL FOR SHARE`, in.OrganizationID).Scan(&digest); err != nil {
+				return notFound(err)
+			}
+			if digest != in.ManifestDigest {
+				return ErrConflict
+			}
+		}
 		convID, err := humanConversation(ctx, tx, in.OrganizationID, in.Binding, in.ExternalRef, in.RepresentativeID)
 		if err != nil {
 			return err

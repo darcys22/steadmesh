@@ -171,15 +171,20 @@ func (s *Store) ExpireStaleOperations(ctx context.Context, olderThan time.Durati
 
 // OutboxItem is a claimed outbound message.
 type OutboxItem struct {
-	ID             int64
-	OrganizationID string
-	MessageID      string
-	OperationID    string
-	Connection     string
-	Binding        string
-	ExternalRef    string
-	Body           string
-	Attempts       int
+	ID                    int64
+	OrganizationID        string
+	MessageID             string
+	OperationID           string
+	Connection            string
+	Adapter               string
+	TargetPinned          bool
+	RecipientAccount      string
+	RecipientExternalUser string
+	RecipientSeat         string
+	Binding               string
+	ExternalRef           string
+	Body                  string
+	Attempts              int
 }
 
 // Outbox states. A claimed row is "sending" until resolved; a claim that is
@@ -197,13 +202,21 @@ const outboxClaim = 5 * time.Minute
 // ClaimOutbox claims up to limit due outbound messages and records a pending
 // connector operation for each before anything is sent.
 func (s *Store) ClaimOutbox(ctx context.Context, limit int) ([]OutboxItem, error) {
+	return s.ClaimOutboxForAdapters(ctx, limit, nil)
+}
+
+func (s *Store) ClaimOutboxForAdapters(ctx context.Context, limit int, adapters []string) ([]OutboxItem, error) {
 	var out []OutboxItem
 	err := s.inTx(ctx, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, `SELECT o.id, o.organization_id, o.message_id, COALESCE(o.operation_id::text, ''), o.connection,
-				m.recipient_binding, c.external_ref, m.body, o.attempts, COALESCE(m.sender_seat_id::text, '')
+				m.recipient_binding, c.external_ref, m.body, o.attempts, COALESCE(m.sender_seat_id::text, ''),
+				COALESCE(NULLIF(o.adapter, ''), org.manifest->'spec'->'connections'->o.connection->>'adapter', ''),
+				o.target_pinned, o.recipient_account, o.recipient_external_user, o.recipient_seat
 			FROM outbox o JOIN messages m ON m.id = o.message_id JOIN conversations c ON c.id = m.conversation_id
+			JOIN organizations org ON org.id = o.organization_id
 			WHERE o.state = 'pending' AND o.next_attempt_at <= now()
-			ORDER BY o.id LIMIT $1 FOR UPDATE OF o SKIP LOCKED`, limit)
+			  AND ($2::text[] IS NULL OR COALESCE(NULLIF(o.adapter, ''), org.manifest->'spec'->'connections'->o.connection->>'adapter', '') = ANY($2))
+			ORDER BY o.id LIMIT $1 FOR UPDATE OF o SKIP LOCKED`, limit, adapters)
 		if err != nil {
 			return err
 		}
@@ -212,7 +225,8 @@ func (s *Store) ClaimOutbox(ctx context.Context, limit int) ([]OutboxItem, error
 			var it OutboxItem
 			var sender string
 			if err := rows.Scan(&it.ID, &it.OrganizationID, &it.MessageID, &it.OperationID, &it.Connection,
-				&it.Binding, &it.ExternalRef, &it.Body, &it.Attempts, &sender); err != nil {
+				&it.Binding, &it.ExternalRef, &it.Body, &it.Attempts, &sender, &it.Adapter,
+				&it.TargetPinned, &it.RecipientAccount, &it.RecipientExternalUser, &it.RecipientSeat); err != nil {
 				return err
 			}
 			out = append(out, it)

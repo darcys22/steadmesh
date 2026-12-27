@@ -8,9 +8,11 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"slices"
 	"time"
 
 	"github.com/darcys22/steadmesh/connectors"
+	"github.com/darcys22/steadmesh/pkg/spec"
 	"github.com/darcys22/steadmesh/services/metrics"
 	"github.com/darcys22/steadmesh/services/store"
 )
@@ -33,6 +35,14 @@ type Refresher interface {
 	RefreshNow(ctx context.Context, orgID, key string) bool
 }
 
+type adapterClaimer interface {
+	ClaimOutboxForAdapters(context.Context, int, []string) ([]store.OutboxItem, error)
+}
+
+type declaredComms interface {
+	CommunicationForDeclaration(string, string, spec.Connection) (connectors.Communication, error)
+}
+
 // Dispatcher sends claimed outbox rows.
 type Dispatcher struct {
 	Store    Store
@@ -40,6 +50,9 @@ type Dispatcher struct {
 	Metrics  *metrics.Metrics
 	Log      *slog.Logger
 	Interval time.Duration
+	// Nil owns all adapters (legacy mode). A non-nil slice owns only those
+	// adapter types; an empty slice owns no rows.
+	AdapterTypes []string
 }
 
 // Run dispatches until ctx is cancelled.
@@ -80,7 +93,17 @@ func retryIn(attempts int) time.Duration {
 
 // DispatchOnce sends one batch and returns how many rows it handled.
 func (d *Dispatcher) DispatchOnce(ctx context.Context) (int, error) {
-	items, err := d.Store.ClaimOutbox(ctx, batch)
+	var items []store.OutboxItem
+	var err error
+	if d.AdapterTypes == nil {
+		items, err = d.Store.ClaimOutbox(ctx, batch)
+	} else {
+		claimer, ok := d.Store.(adapterClaimer)
+		if !ok {
+			return 0, errors.New("store does not support adapter-scoped outbox claims")
+		}
+		items, err = claimer.ClaimOutboxForAdapters(ctx, 1, d.AdapterTypes)
+	}
 	if err != nil {
 		return 0, err
 	}
@@ -125,7 +148,27 @@ func (d *Dispatcher) send(ctx context.Context, it store.OutboxItem) (state, rece
 	if !ok || b.Connection != it.Connection {
 		return store.OutboxDead, "", "channel binding " + it.Binding + " no longer exists"
 	}
-	comm, err := d.Comms.Communication(it.OrganizationID, it.Connection)
+	decl, exists := org.Manifest.Spec.Connections[it.Connection]
+	if !it.TargetPinned {
+		return store.OutboxDead, "", "queued recipient identity was not recorded; review and resend as a new message"
+	}
+	if !exists || it.Adapter != decl.Adapter || it.RecipientAccount != decl.AccountID ||
+		it.RecipientExternalUser != b.ExternalUserID || it.RecipientSeat != b.Seat {
+		return store.OutboxDead, "", "channel recipient identity changed after enqueue"
+	}
+	var comm connectors.Communication
+	if d.AdapterTypes == nil {
+		comm, err = d.Comms.Communication(it.OrganizationID, it.Connection)
+	} else {
+		if !exists || !slices.Contains(d.AdapterTypes, decl.Adapter) {
+			return store.OutboxDead, "", "channel connection no longer belongs to dispatcher"
+		}
+		resolver, ok := d.Comms.(declaredComms)
+		if !ok {
+			return store.OutboxPending, "", "split dispatcher requires declaration-checked communication"
+		}
+		comm, err = resolver.CommunicationForDeclaration(it.OrganizationID, it.Connection, decl)
+	}
 	if err != nil {
 		// Nothing was sent, so retrying is safe.
 		return store.OutboxPending, "", err.Error()

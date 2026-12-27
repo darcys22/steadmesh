@@ -58,6 +58,10 @@ controller:
 
 platform:
   replicas: 1
+  # Optional RPC destinations independently managed by modules/component.
+  # Omit a component to run its tools locally; keep a destination configured
+  # while its deployment is scaled to zero to prevent local fallback.
+  componentURLs: {}
   # Dedicated Prometheus scrape listener on the platform ClusterIP Service.
   metricsPort: 9090
   resources:
@@ -101,6 +105,11 @@ egress:
 #   kubectl -n <namespace> port-forward deploy/steadmesh-console 8090
 console:
   enabled: false
+  # Shared project content is limited to the default confidentiality compartment
+  # unless additional, named compartments are explicitly authorised.
+  projectCompartments: []
+  # Opt in to private human and external conversation review by trusted operators.
+  reviewPrivateChats: false
   replicas: 1
   port: 8090
   resources:

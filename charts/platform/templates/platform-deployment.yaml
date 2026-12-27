@@ -1,4 +1,5 @@
 {{- include "steadmesh.representativeGateway.validate" . -}}
+{{- include "steadmesh.componentURLs.validate" . -}}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -9,6 +10,10 @@ metadata:
     steadmesh.io/component: platform
 spec:
   replicas: {{ .Values.platform.replicas }}
+  {{- if or (hasKey .Values.platform.componentURLs "slack") (hasKey .Values.platform.componentURLs "human-chat") }}
+  strategy:
+    type: Recreate
+  {{- end }}
   selector:
     matchLabels:
       app.kubernetes.io/name: steadmesh-platform
@@ -33,6 +38,8 @@ spec:
           image: "{{ .Values.image.platformRepository }}:{{ .Values.image.tag }}"
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           env:
+            - name: STEADMESH_COMPONENT_URLS
+              value: {{ .Values.platform.componentURLs | toJson | quote }}
             - name: METRICS_LISTEN_ADDR
               value: {{ printf ":%d" (int .Values.platform.metricsPort) | quote }}
             - name: DATABASE_URL
@@ -54,6 +61,10 @@ spec:
             # Serve the read-only /console/v1 API to the console only.
             - name: CONSOLE_USERNAME
               value: "system:serviceaccount:{{ .Release.Namespace }}:steadmesh-console"
+            - name: CONSOLE_PROJECT_COMPARTMENTS
+              value: {{ join "," .Values.console.projectCompartments | quote }}
+            - name: CONSOLE_REVIEW_PRIVATE_CHATS
+              value: {{ .Values.console.reviewPrivateChats | toString | quote }}
             {{- end }}
             - name: SECRETS_NAMESPACE
               valueFrom:

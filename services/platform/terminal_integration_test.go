@@ -6,7 +6,11 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"github.com/darcys22/steadmesh/connectors"
+	"github.com/darcys22/steadmesh/services/components"
+	"github.com/darcys22/steadmesh/services/connections"
 	"net/http"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -22,12 +26,24 @@ import (
 // TestTerminalChannelRoundTrip chats with a representative through the
 // terminal adapter mounted on the platform API: a typed line reaches the
 // inbox, and replies and proactive messages stream back to the human.
-func TestTerminalChannelRoundTrip(t *testing.T) {
+func TestTerminalChannelRoundTrip(t *testing.T) { testTerminalChannelRoundTrip(t, false) }
+
+func TestDetachedTerminalChannelRoundTrip(t *testing.T) { testTerminalChannelRoundTrip(t, true) }
+
+func testTerminalChannelRoundTrip(t *testing.T, detached bool) {
+	var slot *componentSlot
+	var routes components.Routes
+	if detached {
+		slot = newComponentSlot(t)
+		u, _ := url.Parse(slot.srv.URL)
+		routes = components.Routes{components.HumanChat: u}
+	}
 	secrets := &fakeconn.Secrets{}
 	secrets.Set("k8s:terminal", map[string]string{"carol": "tok-carol"})
 	e := newEnvWith(t, false, func(o *platform.Options) {
 		o.Secrets = secrets
 		o.Factories.Communication["terminal"] = terminal.New
+		o.ComponentRoutes = routes
 	})
 	sp := orgfixture.Spec()
 	sp.Connections["terminal"] = spec.Connection{Adapter: "terminal", SecretRef: "k8s:terminal"}
@@ -37,6 +53,13 @@ func TestTerminalChannelRoundTrip(t *testing.T) {
 	sp.Seats["rep_c"] = rep
 	sp.ChannelBindings["carol"] = spec.ChannelBinding{Connection: "terminal", ExternalUserID: "carol", Seat: "rep_c", Mode: "direct_message"}
 	e.sync(sp)
+	if detached {
+		slot.start(t, e, components.HumanChat, func(o *platform.Options) {
+			o.Secrets = secrets
+			o.Factories = connections.Factories{Communication: map[string]func(connectors.Config) (connectors.Communication, error){"terminal": terminal.New}}
+			o.Interval = 50 * time.Millisecond
+		})
+	}
 	repC := e.seat("rep_c")
 	base := runtimeapi.PathChannels + e.org + "/terminal"
 

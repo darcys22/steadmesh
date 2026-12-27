@@ -1,9 +1,9 @@
-{{define "title"}}{{or .H.Org.DisplayName .H.Org.Key}} · Work{{end}}
+{{define "title"}}{{or .H.Org.DisplayName .H.Org.Key}} · Tasks{{end}}
 {{define "content"}}
 {{$now := .Now}}
 <div class="page-head">
-  <h1>Work</h1>
-  <p class="lede">What the seats actually produced: changes made through connections, stored artifacts and finished runs.</p>
+  <h1>Tasks</h1>
+  <p class="lede">Track shared work, ownership, progress, evidence and blockers. Review connector changes, stored artifacts and finished runs below.</p>
 </div>
 <form class="filters" method="get">
   <label>Seat
@@ -22,7 +22,7 @@
 </form>
 
 <section>
-  <h2>Internal work</h2>
+  <h2>Task tracker</h2>
   <p class="muted">Work items agents recorded in shared memory. Agents can also coordinate with plain notes and messages, so not all work appears here; see the Activity view for everything.</p>
   {{if .Work}}
   <div class="table-wrap"><table>

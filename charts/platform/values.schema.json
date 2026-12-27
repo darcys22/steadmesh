@@ -2,10 +2,22 @@
   "$schema": "https://json-schema.org/draft-07/schema#",
   "type": "object",
   "properties": {
+    "console": {
+      "type": "object",
+      "properties": {
+        "reviewPrivateChats": {"type": "boolean"},
+        "projectCompartments": {"type": "array", "items": {"type": "string", "pattern": "^[a-z][a-z0-9_]*$"}, "uniqueItems": true}
+      }
+    },
     "platform": {
       "type": "object",
       "properties": {
-        "metricsPort": {"type": "integer", "minimum": 1024, "maximum": 65535, "not": {"const": 8080}}
+        "metricsPort": {"type": "integer", "minimum": 1024, "maximum": 65535, "not": {"const": 8080}},
+        "componentURLs": {
+          "type": "object",
+          "propertyNames": {"enum": ["board", "tasks", "memory", "messages", "delegation", "slack", "human-chat"]},
+          "additionalProperties": {"type": "string"}
+        }
       }
     },
     "representativeGateway": {

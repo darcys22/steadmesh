@@ -306,8 +306,8 @@ func (m *Manager) markFailing(c *conn, err error, now time.Time) {
 // ID, so the overlap neither drops nor duplicates them.
 func (m *Manager) activate(c *conn, cand adapters, res connectors.Resolved) {
 	var in *ingress
-	if cand.comm != nil {
-		in = m.runIngress(c.org, c.key, cand.comm)
+	if cand.comm != nil && !m.ingressDisabled(c.decl.Adapter) {
+		in = m.runIngress(c.org, c.key, c.decl, cand.comm)
 		deadline := time.Now().Add(m.opts.HealthyWait)
 		for ok, _ := cand.comm.Healthy(); !ok && time.Now().Before(deadline); ok, _ = cand.comm.Healthy() {
 			select {

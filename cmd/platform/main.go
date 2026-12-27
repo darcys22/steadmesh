@@ -13,6 +13,8 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
@@ -30,6 +32,7 @@ import (
 	"github.com/darcys22/steadmesh/connectors/slack"
 	"github.com/darcys22/steadmesh/connectors/terminal"
 	"github.com/darcys22/steadmesh/services/auth"
+	"github.com/darcys22/steadmesh/services/components"
 	"github.com/darcys22/steadmesh/services/connections"
 	"github.com/darcys22/steadmesh/services/platform"
 	"github.com/darcys22/steadmesh/services/representative"
@@ -51,6 +54,9 @@ func envDuration(key string, def time.Duration) time.Duration {
 }
 
 type config struct {
+	consoleProjectCompartments                                                                string
+	consoleReviewPrivateChats                                                                 bool
+	component, componentURLs                                                                  string
 	credentialLedgerKey                                                                       string
 	representativeConfigFile, representativeListenAddr                                        string
 	databaseURL, listenAddr, metricsListenAddr, controllerUser, consoleUser, secretsNamespace string
@@ -60,6 +66,8 @@ type config struct {
 
 func main() {
 	var c config
+	flag.StringVar(&c.component, "component", env("STEADMESH_COMPONENT", "core"), "platform role: core, board, tasks, memory, messages, delegation, slack or human-chat")
+	flag.StringVar(&c.componentURLs, "component-urls", env("STEADMESH_COMPONENT_URLS", ""), "core-only JSON mapping from component names to private service URLs")
 	// Read the key only from the environment; never put a secret in process arguments.
 	c.credentialLedgerKey = os.Getenv("CREDENTIAL_LEDGER_KEY")
 	flag.StringVar(&c.representativeConfigFile, "representative-config-file", env("REPRESENTATIVE_CONFIG_FILE", ""), "projected Secret JSON file; empty disables the external MCP listener")
@@ -69,6 +77,9 @@ func main() {
 	flag.StringVar(&c.metricsListenAddr, "metrics-listen-addr", env("METRICS_LISTEN_ADDR", ":9090"), "dedicated Prometheus scrape address (empty disables scraping)")
 	flag.StringVar(&c.controllerUser, "controller-username", env("CONTROLLER_USERNAME", "system:serviceaccount:steadmesh-system:steadmesh-controller"),
 		"the only identity accepted on /internal/v1")
+	flag.StringVar(&c.consoleProjectCompartments, "console-project-compartments", env("CONSOLE_PROJECT_COMPARTMENTS", ""), "comma-separated additional classified compartments for shared project review; default compartment is always allowed")
+	privateChats, _ := strconv.ParseBool(env("CONSOLE_REVIEW_PRIVATE_CHATS", "false"))
+	flag.BoolVar(&c.consoleReviewPrivateChats, "console-review-private-chats", privateChats, "allow trusted console operators to review private human and external conversations")
 	flag.StringVar(&c.consoleUser, "console-username", env("CONSOLE_USERNAME", ""),
 		"the only identity accepted on the read-only /console/v1 API; empty disables the console API")
 	flag.StringVar(&c.secretsNamespace, "secrets-namespace", env("SECRETS_NAMESPACE", "steadmesh-system"), "namespace of k8s: secret references")
@@ -103,6 +114,17 @@ func retirementGrace(d time.Duration) time.Duration {
 }
 
 func run(c config, log *slog.Logger) error {
+	role, err := components.ParseRole(c.component)
+	if err != nil {
+		return err
+	}
+	routes, err := components.ParseRoutes(c.componentURLs)
+	if err != nil {
+		return err
+	}
+	if !role.IsCore() && (len(routes) != 0 || c.representativeConfigFile != "" || c.consoleUser != "") {
+		return errors.New("component routes, console and representative listeners are core-only")
+	}
 	if c.databaseURL == "" {
 		return errors.New("DATABASE_URL is required")
 	}
@@ -145,9 +167,13 @@ func run(c config, log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	resolvers := map[string]connectors.Secrets{"k8s": secretref.NewKubernetes(kube, c.secretsNamespace)}
+	var secrets connectors.Secrets
+	resolvers := map[string]connectors.Secrets{}
+	if role.IsCore() || role.Adapter() != "" {
+		resolvers["k8s"] = secretref.NewKubernetes(kube, c.secretsNamespace)
+	}
 	var vaultLogin *secretref.Vault
-	if c.vaultAddr != "" {
+	if c.vaultAddr != "" && (role.IsCore() || role.Adapter() != "") {
 		v, err := secretref.NewVault(c.vaultAddr, c.vaultRole, c.vaultMount, c.vaultJWT)
 		if err != nil {
 			return fmt.Errorf("vault: %w", err)
@@ -156,6 +182,9 @@ func run(c config, log *slog.Logger) error {
 		vaultLogin = v
 	}
 
+	if len(resolvers) != 0 {
+		secrets = secretref.NewMulti(resolvers)
+	}
 	reg := prometheus.NewRegistry()
 	reg.MustRegister(collectors.NewGoCollector(), collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}))
 	if vaultLogin != nil {
@@ -179,15 +208,19 @@ func run(c config, log *slog.Logger) error {
 		)
 	}
 	p := platform.New(ctx, platform.Options{
-		Store:   st,
-		Auth:    auth.NewTokenReview(kube, st, c.controllerUser, c.consoleUser),
-		Console: c.consoleUser != "",
+		Component:                  role,
+		ComponentRoutes:            routes,
+		Store:                      st,
+		Auth:                       auth.NewTokenReview(kube, st, c.controllerUser, c.consoleUser),
+		Console:                    c.consoleUser != "",
+		ConsoleProjectCompartments: parseCompartments(c.consoleProjectCompartments),
+		ConsoleReviewPrivateChats:  c.consoleReviewPrivateChats,
 		Factories: connections.Factories{
 			Communication: map[string]func(connectors.Config) (connectors.Communication, error){"slack": slack.New, "terminal": terminal.New},
 			Tracker:       map[string]func(connectors.Config) (connectors.Tracker, error){"linear": linear.New, "github": github.New, "browser_session": browsersession.New},
 			Model:         map[string]func(connectors.Config) (connectors.Model, error){"anthropic": model.New, "openai": model.New, "model": model.New},
 		},
-		Secrets:             secretref.NewMulti(resolvers),
+		Secrets:             secrets,
 		CredentialLedgerKey: ledgerKey,
 		CredentialRefresh:   c.credentialRefresh,
 		CredentialGrace:     c.credentialGrace,
@@ -211,7 +244,7 @@ func run(c config, log *slog.Logger) error {
 	for _, server := range servers {
 		go func() { errc <- server.ListenAndServe() }()
 	}
-	log.Info("platform listening", "addr", c.listenAddr, "metrics_addr", c.metricsListenAddr)
+	log.Info("platform listening", "component", role, "addr", c.listenAddr, "metrics_addr", c.metricsListenAddr)
 
 	select {
 	case err = <-errc:
@@ -225,4 +258,14 @@ func run(c config, log *slog.Logger) error {
 	}
 	p.Wait()
 	return err
+}
+
+func parseCompartments(raw string) []string {
+	out := []string{}
+	for _, key := range strings.Split(raw, ",") {
+		if key = strings.TrimSpace(key); key != "" {
+			out = append(out, key)
+		}
+	}
+	return out
 }

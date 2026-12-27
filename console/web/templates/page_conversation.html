@@ -2,7 +2,7 @@
 {{define "content"}}
 {{$now := .Now}}{{$c := .D.Conversation}}
 <div class="page-head">
-  <p class="crumb">{{with .H}}<a href="/orgs/{{.Org.ID}}/activity">Activity</a> /{{end}}</p>
+  <p class="crumb">{{with .H}}<a href="/orgs/{{.Org.ID}}/conversations">Conversations</a> /{{end}}</p>
   <h1>Conversation <code>{{short $c.ID}}</code></h1>
   <p class="meta">{{$c.Kind}}{{if $c.Binding}} · binding <code>{{$c.Binding}}</code>{{end}} · participants {{join $c.Participants ", "}} · {{$c.Messages}} messages · started {{ago $now $c.CreatedAt}}</p>
 </div>

@@ -1,0 +1,42 @@
+{{define "title"}}{{or .H.Org.DisplayName .H.Org.Key}} · Conversations{{end}}
+{{define "content"}}
+{{$org := .H.Org.ID}}
+<div class="page-head">
+  <h1>Conversations</h1>
+  <p class="lede">Inspect recent recorded conversations between agents and their bound humans. Human and external conversations are only visible when private-conversation review is explicitly enabled. This is a trusted Kubernetes operator view, not a human-authenticated chat portal.</p>
+</div>
+<form class="filters" method="get">
+  <label>Kind
+    <select name="kind">
+      <option value="">all kinds</option>
+      {{range .Kinds}}<option value="{{.}}"{{if eq $.Kind .}} selected{{end}}>{{.}}</option>{{end}}
+    </select>
+  </label>
+  <label>Binding
+    <input type="search" name="binding" value="{{.Binding}}" placeholder="Human or channel binding">
+  </label>
+  <label>Participant
+    <input type="search" name="participant" value="{{.Participant}}" placeholder="Seat key">
+  </label>
+  <button type="submit">Filter</button>
+  <a href="/orgs/{{$org}}/conversations">Clear</a>
+</form>
+<section>
+  <h2>Recent conversations</h2>
+  {{if .Conversations}}
+  <p class="muted">Filters apply to the recent conversations returned by the console API.</p>
+  <div class="table-wrap"><table>
+    <thead><tr><th>Conversation</th><th>Kind</th><th>Participants</th><th>Messages</th><th>Last message</th></tr></thead>
+    <tbody>{{range .Conversations}}
+      <tr>
+        <td><a href="/conversations/{{.ID}}?org={{$org}}">{{if .Binding}}{{.Binding}}{{else}}<code>{{join .Participants ", "}}</code>{{end}}</a><div class="meta"><code>{{short .ID}}</code></div></td>
+        <td>{{.Kind}}</td>
+        <td>{{join .Participants ", "}}</td>
+        <td>{{.Messages}}</td>
+        <td><time datetime="{{stamp .LastAt}}" title="{{stamp .LastAt}}">{{ago $.Now .LastAt}}</time></td>
+      </tr>
+    {{end}}</tbody>
+  </table></div>
+  {{else}}<p class="empty">No recent conversations match these filters.</p>{{end}}
+</section>
+{{end}}

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"regexp"
+	"slices"
 	"strconv"
 	"time"
 
@@ -25,6 +26,10 @@ func (s *server) registerConsole(mux *http.ServeMux) {
 	console(orgs+"/{id}/operations", s.consoleOperations)
 	console(orgs+"/{id}/artifacts", s.consoleArtifacts)
 	console(orgs+"/{id}/work", s.consoleWork)
+	console(orgs+"/{id}/board", s.consoleBoard)
+	console(orgs+"/{id}/board/{thread}", s.consoleBoardThread)
+	console(orgs+"/{id}/memory", s.consoleProjectMemory)
+	console(orgs+"/{id}/memory/{record}", s.consoleProjectMemoryRecord)
 	console(orgs+"/{id}/executions", s.consoleOrgExecutions)
 	console(orgs+"/{id}/activity", s.consoleActivity)
 	console(runtimeapi.PathConsoleSeats+"{id}", s.consoleSeat)
@@ -35,6 +40,7 @@ func (s *server) registerConsole(mux *http.ServeMux) {
 
 func (s *server) consoleAuth(next http.HandlerFunc) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
 		if err := s.Auth.Console(r.Context(), bearer(r)); err != nil {
 			authError(w, err)
 			return
@@ -67,6 +73,10 @@ func (s *server) consoleSeats(w http.ResponseWriter, r *http.Request) {
 		s.storeError(w, r, err)
 		return
 	}
+	if err := s.protectSeatStatuses(r.Context(), seats); err != nil {
+		s.storeError(w, r, err)
+		return
+	}
 	writeJSON(w, http.StatusOK, runtimeapi.ConsoleSeatList{Seats: seats})
 }
 
@@ -75,6 +85,18 @@ func (s *server) consoleSeat(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		s.storeError(w, r, err)
 		return
+	}
+	if err := s.protectConsoleExecutions(r.Context(), seat.Status.Current); err != nil {
+		s.storeError(w, r, err)
+		return
+	}
+	if err := s.protectExecutionList(r.Context(), seat.Executions); err != nil {
+		s.storeError(w, r, err)
+		return
+	}
+	if !s.ConsoleReviewPrivateChats && seat.Config.IsRepresentative {
+		seat.Handoff = nil
+		seat.Checkpoint = nil
 	}
 	writeJSON(w, http.StatusOK, seat)
 }
@@ -89,6 +111,10 @@ func (s *server) consoleSeatExecutions(w http.ResponseWriter, r *http.Request) {
 		s.storeError(w, r, err)
 		return
 	}
+	if err := s.protectExecutionList(r.Context(), runs); err != nil {
+		s.storeError(w, r, err)
+		return
+	}
 	writeJSON(w, http.StatusOK, runtimeapi.ConsoleExecutionList{Executions: runs})
 }
 
@@ -97,6 +123,13 @@ func (s *server) consoleExecution(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		s.storeError(w, r, err)
 		return
+	}
+	if !s.ConsoleReviewPrivateChats {
+		if run.Trigger != nil && privateConversation(run.Trigger.ConversationKind) {
+			s.storeError(w, r, store.ErrNotFound)
+			return
+		}
+		run.Sent = slices.DeleteFunc(run.Sent, func(m runtimeapi.ConsoleMessage) bool { return privateConversation(m.ConversationKind) })
 	}
 	for i := range run.Events {
 		run.Events[i].Data = redact(run.Events[i].Data)
@@ -107,7 +140,7 @@ func (s *server) consoleExecution(w http.ResponseWriter, r *http.Request) {
 
 func (s *server) consoleConversations(w http.ResponseWriter, r *http.Request) {
 	system := r.URL.Query().Get("system") == "true"
-	convs, err := s.Store.ConsoleConversations(r.Context(), r.PathValue("id"), system, limitParam(r, 50, 500))
+	convs, err := s.Store.ConsoleConversations(r.Context(), r.PathValue("id"), system, limitParam(r, 50, 500), s.ConsoleReviewPrivateChats)
 	if err != nil {
 		s.storeError(w, r, err)
 		return
@@ -116,9 +149,13 @@ func (s *server) consoleConversations(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *server) consoleConversation(w http.ResponseWriter, r *http.Request) {
-	conv, err := s.Store.ConsoleConversation(r.Context(), r.PathValue("id"))
+	conv, err := s.Store.ConsoleConversation(r.Context(), r.PathValue("id"), s.ConsoleReviewPrivateChats)
 	if err != nil {
 		s.storeError(w, r, err)
+		return
+	}
+	if !s.ConsoleReviewPrivateChats && privateConversation(conv.Conversation.Kind) {
+		s.storeError(w, r, store.ErrNotFound)
 		return
 	}
 	writeJSON(w, http.StatusOK, conv)
@@ -150,7 +187,7 @@ func (s *server) consoleActivity(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	items, err := s.Store.ConsoleActivity(r.Context(), r.PathValue("id"), after, limitParam(r, 200, 1000))
+	items, err := s.Store.ConsoleActivity(r.Context(), r.PathValue("id"), after, limitParam(r, 200, 1000), s.ConsoleReviewPrivateChats)
 	if err != nil {
 		s.storeError(w, r, err)
 		return
@@ -242,11 +279,15 @@ func (s *server) consoleOrgExecutions(w http.ResponseWriter, r *http.Request) {
 		s.storeError(w, r, err)
 		return
 	}
+	if err := s.protectExecutionList(r.Context(), runs); err != nil {
+		s.storeError(w, r, err)
+		return
+	}
 	writeJSON(w, http.StatusOK, runtimeapi.ConsoleExecutionList{Executions: runs})
 }
 
 func (s *server) consoleWork(w http.ResponseWriter, r *http.Request) {
-	items, err := s.Store.ConsoleWork(r.Context(), r.PathValue("id"), limitParam(r, 100, 500))
+	items, err := s.Store.ConsoleWork(r.Context(), r.PathValue("id"), limitParam(r, 100, 500), s.ConsoleProjectCompartments...)
 	if err != nil {
 		s.storeError(w, r, err)
 		return

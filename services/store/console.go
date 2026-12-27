@@ -16,9 +16,8 @@ import (
 	"github.com/darcys22/steadmesh/pkg/spec"
 )
 
-// Read-only queries behind the console API. None of them return secret
-// values, memory record bodies or anything a seat could not already see about
-// itself; they are organisation-wide because the console is an operator view.
+// Read-only queries behind the trusted operator console. Project records
+// are scoped by their active store and pinned confidentiality compartment.
 
 // ConsoleOrganizations lists the active organisations' configuration.
 func (s *Store) ConsoleOrganizations(ctx context.Context) ([]runtimeapi.ConsoleOrganization, error) {
@@ -384,12 +383,13 @@ func (s *Store) consoleMessages(ctx context.Context, where string, args ...any) 
 // ConsoleConversations lists the organisation's conversations, most recently
 // active first. System conversations (probes, schedules) are included only
 // when asked for.
-func (s *Store) ConsoleConversations(ctx context.Context, orgID string, includeSystem bool, limit int) ([]runtimeapi.ConsoleConversation, error) {
+func (s *Store) ConsoleConversations(ctx context.Context, orgID string, includeSystem bool, limit int, reviewPrivate ...bool) ([]runtimeapi.ConsoleConversation, error) {
 	if _, err := uuid.Parse(orgID); err != nil {
 		return nil, ErrNotFound
 	}
 	rows, err := s.pool.Query(ctx, consoleConversationColumns+` WHERE c.organization_id = $1 AND ($2 OR c.kind <> 'system')
-		GROUP BY c.id ORDER BY last_at DESC, c.id LIMIT $3`, orgID, includeSystem, limit)
+		AND ($4 OR c.kind NOT IN ('human','external'))
+		GROUP BY c.id ORDER BY last_at DESC, c.id LIMIT $3`, orgID, includeSystem, limit, len(reviewPrivate) == 0 || reviewPrivate[0])
 	if err != nil {
 		return nil, err
 	}
@@ -409,11 +409,11 @@ func scanConsoleConversation(r pgx.CollectableRow) (runtimeapi.ConsoleConversati
 
 // ConsoleConversation returns a conversation with its messages and their
 // deliveries.
-func (s *Store) ConsoleConversation(ctx context.Context, id string) (*runtimeapi.ConsoleConversationDetail, error) {
+func (s *Store) ConsoleConversation(ctx context.Context, id string, reviewPrivate ...bool) (*runtimeapi.ConsoleConversationDetail, error) {
 	if _, err := uuid.Parse(id); err != nil {
 		return nil, ErrNotFound
 	}
-	rows, err := s.pool.Query(ctx, consoleConversationColumns+` WHERE c.id = $1 GROUP BY c.id`, id)
+	rows, err := s.pool.Query(ctx, consoleConversationColumns+` WHERE c.id = $1 AND ($2 OR c.kind NOT IN ('human','external')) GROUP BY c.id`, id, len(reviewPrivate) == 0 || reviewPrivate[0])
 	if err != nil {
 		return nil, err
 	}
@@ -483,7 +483,7 @@ func (s *Store) ConsoleArtifacts(ctx context.Context, orgID string, limit int) (
 // oldest first: messages, runs starting and finishing, tool calls, harness
 // errors and connector operation status changes. With a zero after it returns
 // the most recent items instead.
-func (s *Store) ConsoleActivity(ctx context.Context, orgID string, after time.Time, limit int) ([]runtimeapi.ConsoleActivityItem, error) {
+func (s *Store) ConsoleActivity(ctx context.Context, orgID string, after time.Time, limit int, reviewPrivate ...bool) ([]runtimeapi.ConsoleActivityItem, error) {
 	if _, err := uuid.Parse(orgID); err != nil {
 		return nil, ErrNotFound
 	}
@@ -531,7 +531,7 @@ func (s *Store) ConsoleActivity(ctx context.Context, orgID string, after time.Ti
 			left(o.operation || CASE WHEN o.target <> '' THEN ' ' || o.target ELSE '' END, 240)
 		FROM connector_operations o LEFT JOIN seats s ON s.id = o.seat_id
 		WHERE o.organization_id = $1 AND o.updated_at > $2
-	) a `+order+` LIMIT $3`, orgID, after, limit)
+	) a WHERE $4 OR NOT EXISTS (SELECT 1 FROM conversations c WHERE c.id = NULLIF(a.conversation_id, '')::uuid AND c.kind IN ('human','external')) `+order+` LIMIT $3`, orgID, after, limit, len(reviewPrivate) == 0 || reviewPrivate[0])
 	if err != nil {
 		return nil, err
 	}
@@ -561,20 +561,19 @@ func (s *Store) ConsoleOrganizationExecutions(ctx context.Context, orgID, state 
 }
 
 // ConsoleWork lists the organisation's work items in shared (non-personal)
-// stores with their publication state. Only the work item schema fields are
-// returned: this is coordination state agents chose to share, unlike notes,
-// whose bodies the console never shows.
-func (s *Store) ConsoleWork(ctx context.Context, orgID string, limit int) ([]runtimeapi.ConsoleWorkItem, error) {
+// stores with their publication state, constrained to the same reviewed
+// project compartments as the discussion board and shared notes.
+func (s *Store) ConsoleWork(ctx context.Context, orgID string, limit int, compartments ...string) ([]runtimeapi.ConsoleWorkItem, error) {
 	if _, err := uuid.Parse(orgID); err != nil {
 		return nil, ErrNotFound
 	}
-	rows, err := s.pool.Query(ctx, `SELECT r.id, ms.key, r.revision, r.data, r.updated_at,
+	rows, err := s.pool.Query(ctx, consoleProjectStoreCTE+`SELECT r.id, ms.key, r.revision, r.data, r.updated_at,
 			COALESCE((SELECT json_agg(json_build_object('connection', p.connection, 'state', p.state,
 				'external_id', p.external_id, 'external_url', p.external_url, 'published_revision', p.published_revision,
 				'last_error', p.last_error)) FROM work_publications p WHERE p.record_id = r.id), '[]'::json)
-		FROM memory_records r JOIN memory_stores ms ON ms.id = r.store_id
-		WHERE r.organization_id = $1 AND r.kind = 'work' AND NOT r.archived AND ms.owner_seat_id IS NULL
-		ORDER BY r.updated_at DESC LIMIT $2`, orgID, limit)
+		FROM memory_records r JOIN project_stores ms ON ms.id = r.store_id
+		WHERE r.organization_id = $1 AND r.kind = 'work' AND NOT r.archived
+		ORDER BY r.updated_at DESC LIMIT $3`, orgID, projectCompartments(compartments), limit)
 	if err != nil {
 		return nil, err
 	}

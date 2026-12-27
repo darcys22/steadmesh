@@ -43,10 +43,18 @@ var ErrNotConfigured = errors.New("connection not available")
 
 // Options configure a Manager. Zero durations take the defaults.
 type Options struct {
-	Factories Factories
-	Secrets   connectors.Secrets
-	Sinks     SinkFactory
-	Log       *slog.Logger
+	// IncludeAdapter filters which declared adapters this process owns.
+	// Nil preserves the combined service behaviour.
+	IncludeAdapter func(adapter string) bool
+	// DisableIngress prevents the local communication adapter from starting
+	// its ingress loop; useful for verification-only adapters.
+	DisableIngress func(adapter string) bool
+	// RemoteVerify supplies fresh checks for adapters managed elsewhere.
+	RemoteVerify func(context.Context, string, *compile.Manifest) (runtimeapi.VerifyResponse, error)
+	Factories    Factories
+	Secrets      connectors.Secrets
+	Sinks        SinkFactory
+	Log          *slog.Logger
 	// RefreshInterval is how often every credential is re-resolved: the
 	// Vault poll, and the backstop for missed Kubernetes watch events.
 	RefreshInterval time.Duration
@@ -217,6 +225,10 @@ func (m *Manager) Sync(ctx context.Context, orgID string, declared map[string]sp
 	m.sync(ctx, orgID, declared, nil)
 }
 
+func (m *Manager) includes(adapter string) bool {
+	return m.opts.IncludeAdapter == nil || m.opts.IncludeAdapter(adapter)
+}
+
 func (m *Manager) sync(ctx context.Context, orgID string, declared map[string]spec.Connection, uses map[string][]connectors.ModelUse) {
 	m.syncMu.Lock()
 	defer m.syncMu.Unlock()
@@ -227,6 +239,9 @@ func (m *Manager) sync(ctx context.Context, orgID string, declared map[string]sp
 	next := map[string]*conn{}
 	var stale, retry []*conn
 	for key, c := range declared {
+		if !m.includes(c.Adapter) {
+			continue
+		}
 		fp := fingerprint(c, uses[key])
 		if cur, ok := current[key]; ok && cur.fingerprint == fp {
 			next[key] = cur
@@ -244,7 +259,7 @@ func (m *Manager) sync(ctx context.Context, orgID string, declared map[string]sp
 		next[key] = m.build(ctx, orgID, key, c, uses[key], fp)
 	}
 	for key, cur := range current {
-		if _, ok := declared[key]; !ok {
+		if _, ok := declared[key]; !ok || !m.includes(declared[key].Adapter) {
 			stale = append(stale, cur)
 		}
 	}
@@ -281,8 +296,8 @@ func (m *Manager) build(ctx context.Context, orgID, key string, d spec.Connectio
 	c.adapters = a
 	c.digest = res.Digest
 	c.cred = m.currentStatus(d, res)
-	if a.comm != nil {
-		c.ingress = m.runIngress(orgID, key, a.comm)
+	if a.comm != nil && !m.ingressDisabled(d.Adapter) {
+		c.ingress = m.runIngress(orgID, key, d, a.comm)
 	}
 	return c
 }
@@ -326,12 +341,19 @@ func (m *Manager) construct(c *conn, secret map[string]string) (adapters, error)
 	return a, err
 }
 
+func (m *Manager) ingressDisabled(adapter string) bool {
+	return m.opts.DisableIngress != nil && m.opts.DisableIngress(adapter)
+}
+
 // runIngress keeps the adapter's Run loop going with capped backoff (§9.2).
 // The returned handle stops it and waits for it to exit.
-func (m *Manager) runIngress(orgID, key string, comm connectors.Communication) *ingress {
+func (m *Manager) runIngress(orgID, key string, decl spec.Connection, comm connectors.Communication) *ingress {
 	ctx, cancel := context.WithCancel(m.base)
 	in := &ingress{cancel: cancel, done: make(chan struct{})}
 	sink := m.opts.Sinks(orgID)
+	if bound, ok := sink.(connectors.DeclarationBoundSink); ok {
+		sink = bound.ForDeclaration(key, decl)
+	}
 	m.wg.Go(func() {
 		defer close(in.done)
 		backoff := time.Second
@@ -436,6 +458,18 @@ func (m *Manager) Communication(orgID, key string) (connectors.Communication, er
 	return c.comm, nil
 }
 
+// CommunicationForDeclaration refuses to use an adapter cached before the
+// latest committed manifest was observed. Split workers reconcile asynchronously.
+func (m *Manager) CommunicationForDeclaration(orgID, key string, decl spec.Connection) (connectors.Communication, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	c, ok := m.orgs[orgID][key]
+	if !ok || !c.usable() || c.comm == nil || c.fingerprint != fingerprint(decl, c.uses) {
+		return nil, fmt.Errorf("%w: %s is not synced to its committed declaration", ErrNotConfigured, key)
+	}
+	return c.comm, nil
+}
+
 // Model returns the model adapter of a connection.
 func (m *Manager) Model(orgID, key string) (connectors.Model, error) {
 	c, err := m.get(orgID, key)
@@ -489,6 +523,9 @@ func (m *Manager) Verify(ctx context.Context, orgID string, manifest *compile.Ma
 	}
 	sort.Strings(keys)
 	for _, key := range keys {
+		if !m.includes(manifest.Spec.Connections[key].Adapter) {
+			continue
+		}
 		c, err := m.get(orgID, key)
 		if err != nil {
 			out.Connections[key] = runtimeapi.CheckResult{Detail: err.Error()}
@@ -512,6 +549,9 @@ func (m *Manager) Verify(ctx context.Context, orgID string, manifest *compile.Ma
 		}
 	}
 	for key, b := range manifest.Spec.ChannelBindings {
+		if !m.includes(manifest.Spec.Connections[b.Connection].Adapter) {
+			continue
+		}
 		if !out.Connections[b.Connection].OK {
 			out.Bindings[key] = runtimeapi.CheckResult{Detail: "connection " + b.Connection + " is not authenticated"}
 			continue
@@ -523,5 +563,37 @@ func (m *Manager) Verify(ctx context.Context, orgID string, manifest *compile.Ma
 		}
 		out.Bindings[key] = check(func(ctx context.Context) error { return comm.VerifyUser(ctx, b.ExternalUserID) })
 	}
+	if m.opts.RemoteVerify != nil {
+		remote, err := m.opts.RemoteVerify(ctx, orgID, manifest)
+		for key, d := range manifest.Spec.Connections {
+			omitted := !m.includes(d.Adapter)
+			if !omitted && !m.ingressDisabled(d.Adapter) {
+				continue
+			}
+			missing := runtimeapi.CheckResult{Detail: "component is not running or has not verified this manifest"}
+			if err != nil {
+				missing.Detail = "component verification unavailable"
+			}
+			if omitted {
+				out.Connections[key] = checked(remote.Connections, key, missing, err)
+				if cred, ok := remote.Credentials[key]; ok && err == nil {
+					out.Credentials[key] = cred
+				}
+			}
+			out.Ingress[key] = checked(remote.Ingress, key, missing, err)
+		}
+		for key, b := range manifest.Spec.ChannelBindings {
+			if !m.includes(manifest.Spec.Connections[b.Connection].Adapter) {
+				out.Bindings[key] = checked(remote.Bindings, key, runtimeapi.CheckResult{Detail: "component has not verified this binding"}, err)
+			}
+		}
+	}
 	return out
+}
+
+func checked(results map[string]runtimeapi.CheckResult, key string, fallback runtimeapi.CheckResult, err error) runtimeapi.CheckResult {
+	if res, ok := results[key]; ok && err == nil {
+		return res
+	}
+	return fallback
 }

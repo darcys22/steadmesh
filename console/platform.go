@@ -1,5 +1,7 @@
 // Package console is the Steadmesh Console: a read-only browser view of an
-// organisation's seats, runs, handoffs, outputs and readiness. It combines
+// organisation's collaboration records, seats, runs, handoffs, outputs and
+// readiness. It is a trusted Kubernetes operator console, not a public
+// or per-human portal. It combines
 // the platform's console API (/console/v1) with the AgentOrganization and
 // AgentSeat resources and seat Pods in the cluster. It is optional and off by
 // default; Terraform enables it in the platform stage.
@@ -29,6 +31,10 @@ type Platform interface {
 	Execution(ctx context.Context, id string) (*runtimeapi.ConsoleExecutionDetail, error)
 	Conversations(ctx context.Context, orgID string) ([]runtimeapi.ConsoleConversation, error)
 	Conversation(ctx context.Context, id string) (*runtimeapi.ConsoleConversationDetail, error)
+	Board(ctx context.Context, orgID, store, query, cursor string, limit int) (*runtimeapi.ConsoleBoardPage, error)
+	BoardThread(ctx context.Context, orgID, thread, cursor string, limit int) (*runtimeapi.ConsoleBoardPage, error)
+	Memory(ctx context.Context, orgID, store, query, cursor string, limit int) (*runtimeapi.ConsoleMemoryPage, error)
+	MemoryRecord(ctx context.Context, orgID, record string, revision int) (*runtimeapi.ConsoleMemoryRecord, error)
 	Operations(ctx context.Context, orgID, seat, status string) ([]runtimeapi.ConsoleOperation, error)
 	Artifacts(ctx context.Context, orgID string) ([]runtimeapi.ConsoleArtifact, error)
 	// Work lists work items in shared stores with their publication state.
@@ -42,6 +48,9 @@ type Platform interface {
 
 // ErrNotFound is a 404 from the platform.
 var ErrNotFound = errors.New("not found")
+
+// ErrBadRequest denotes invalid filter or pagination input.
+var ErrBadRequest = errors.New("bad request")
 
 // PlatformClient implements Platform over HTTP. It authenticates with the
 // console's ServiceAccount token, re-read on every request because the
@@ -88,6 +97,9 @@ func (c *PlatformClient) get(ctx context.Context, path string, q url.Values, out
 	}
 	if resp.StatusCode == http.StatusNotFound {
 		return ErrNotFound
+	}
+	if resp.StatusCode == http.StatusBadRequest {
+		return ErrBadRequest
 	}
 	if resp.StatusCode != http.StatusOK {
 		var e runtimeapi.Error
@@ -174,4 +186,43 @@ func (c *PlatformClient) Executions(ctx context.Context, orgID, state string) ([
 func (c *PlatformClient) Work(ctx context.Context, orgID string) ([]runtimeapi.ConsoleWorkItem, error) {
 	var out runtimeapi.ConsoleWorkList
 	return out.Work, c.get(ctx, orgPath(orgID, "/work"), nil, &out)
+}
+
+// collaborationQuery keeps opaque cursors and search input encoded as
+// query parameters, never as path components.
+func collaborationQuery(store, query, cursor string, limit int) url.Values {
+	q := url.Values{}
+	for key, value := range map[string]string{"store": store, "query": query, "cursor": cursor} {
+		if value != "" {
+			q.Set(key, value)
+		}
+	}
+	if limit > 0 {
+		q.Set("limit", fmt.Sprint(limit))
+	}
+	return q
+}
+
+func (c *PlatformClient) Board(ctx context.Context, orgID, store, query, cursor string, limit int) (*runtimeapi.ConsoleBoardPage, error) {
+	var out runtimeapi.ConsoleBoardPage
+	return &out, c.get(ctx, orgPath(orgID, "/board"), collaborationQuery(store, query, cursor, limit), &out)
+}
+
+func (c *PlatformClient) BoardThread(ctx context.Context, orgID, thread, cursor string, limit int) (*runtimeapi.ConsoleBoardPage, error) {
+	var out runtimeapi.ConsoleBoardPage
+	return &out, c.get(ctx, orgPath(orgID, "/board/"+url.PathEscape(thread)), collaborationQuery("", "", cursor, limit), &out)
+}
+
+func (c *PlatformClient) Memory(ctx context.Context, orgID, store, query, cursor string, limit int) (*runtimeapi.ConsoleMemoryPage, error) {
+	var out runtimeapi.ConsoleMemoryPage
+	return &out, c.get(ctx, orgPath(orgID, "/memory"), collaborationQuery(store, query, cursor, limit), &out)
+}
+
+func (c *PlatformClient) MemoryRecord(ctx context.Context, orgID, record string, revision int) (*runtimeapi.ConsoleMemoryRecord, error) {
+	q := url.Values{}
+	if revision > 0 {
+		q.Set("revision", fmt.Sprint(revision))
+	}
+	var out runtimeapi.ConsoleMemoryRecord
+	return &out, c.get(ctx, orgPath(orgID, "/memory/"+url.PathEscape(record)), q, &out)
 }

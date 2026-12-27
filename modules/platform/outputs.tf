@@ -25,3 +25,18 @@ output "console" {
     url          = "http://127.0.0.1:8090"
   } : null
 }
+
+output "database_secret" {
+  description = "Name of the existing database Secret for independent component roots; not the secret contents."
+  value       = try(var.extra_values.database.secretName, module.postgres.database_secret)
+}
+
+output "database_secret_key" {
+  description = "Key of the active database URL Secret for independent component roots."
+  value       = try(var.extra_values.database.secretKey, "url")
+}
+
+output "component_urls" {
+  description = "Stable in-cluster routes for independently managed component roles."
+  value       = local.component_urls
+}

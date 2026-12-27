@@ -82,6 +82,7 @@ func New(d Deps) *Registry {
 	r.tools = append(r.tools, r.selfTools()...)
 	r.tools = append(r.tools, r.memoryTools()...)
 	r.tools = append(r.tools, r.workTools()...)
+	r.tools = append(r.tools, r.boardTools()...)
 	r.tools = append(r.tools, r.messageTools()...)
 	r.tools = append(r.tools, r.automationTools()...)
 	r.tools = append(r.tools, r.connectionTools()...)

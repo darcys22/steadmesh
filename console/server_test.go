@@ -31,8 +31,11 @@ const (
 )
 
 type fakePlatform struct {
-	mu       sync.Mutex
-	activity []runtimeapi.ConsoleActivityItem
+	mu            sync.Mutex
+	activity      []runtimeapi.ConsoleActivityItem
+	boardArgs     []string
+	memoryArgs    []string
+	conversations []runtimeapi.ConsoleConversation
 }
 
 func (f *fakePlatform) Organizations(context.Context) ([]runtimeapi.ConsoleOrganization, error) {
@@ -112,6 +115,9 @@ func (f *fakePlatform) Execution(_ context.Context, id string) (*runtimeapi.Cons
 }
 
 func (f *fakePlatform) Conversations(context.Context, string) ([]runtimeapi.ConsoleConversation, error) {
+	if f.conversations != nil {
+		return f.conversations, nil
+	}
 	return []runtimeapi.ConsoleConversation{{ID: convID, Kind: "internal", Participants: []string{"lead", "rep_a"}, Messages: 1, LastAt: now}}, nil
 }
 

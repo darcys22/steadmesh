@@ -14,8 +14,11 @@ import (
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 
 	"github.com/darcys22/steadmesh/connectors"
+	"github.com/darcys22/steadmesh/pkg/compile"
+	"github.com/darcys22/steadmesh/pkg/runtimeapi"
 	"github.com/darcys22/steadmesh/services/api"
 	"github.com/darcys22/steadmesh/services/auth"
+	"github.com/darcys22/steadmesh/services/components"
 	"github.com/darcys22/steadmesh/services/connections"
 	"github.com/darcys22/steadmesh/services/credentials"
 	"github.com/darcys22/steadmesh/services/gateway"
@@ -31,19 +34,23 @@ import (
 
 // Options configure a Platform.
 type Options struct {
-	Store     *store.Store
-	Auth      auth.Authenticator
-	Factories connections.Factories
-	Secrets   connectors.Secrets
-	Registry  *prometheus.Registry
-	Log       *slog.Logger
+	Component       components.Role
+	ComponentRoutes components.Routes
+	Store           *store.Store
+	Auth            auth.Authenticator
+	Factories       connections.Factories
+	Secrets         connectors.Secrets
+	Registry        *prometheus.Registry
+	Log             *slog.Logger
 	// Interval is the period of the scheduler and outbox loops.
 	Interval time.Duration
 	// RetryBackoff is the first delay before retrying a retryable connector call.
 	RetryBackoff time.Duration
 	// Console serves the read-only console API; Auth must accept the console
 	// identity.
-	Console bool
+	Console                    bool
+	ConsoleProjectCompartments []string
+	ConsoleReviewPrivateChats  bool
 	// Credential refresh policy; zero values take the connections defaults.
 	CredentialRefresh  time.Duration
 	CredentialGrace    time.Duration
@@ -88,8 +95,25 @@ func New(ctx context.Context, o Options) *Platform {
 	sinks := func(orgID string) connectors.IngressSink {
 		return &ingress.Sink{OrganizationID: orgID, Store: o.Store, Metrics: m, Log: o.Log}
 	}
-	conns := connections.New(ctx, connections.Options{Factories: o.Factories, Secrets: o.Secrets, Sinks: sinks, Log: o.Log,
-		RefreshInterval: o.CredentialRefresh, Grace: o.CredentialGrace, MaxStale: o.CredentialMaxStale})
+	connectionOptions := connections.Options{Factories: o.Factories, Secrets: o.Secrets, Sinks: sinks, Log: o.Log,
+		RefreshInterval: o.CredentialRefresh, Grace: o.CredentialGrace, MaxStale: o.CredentialMaxStale}
+	if o.Component.IsCore() {
+		adapters := remoteAdapters(o.ComponentRoutes)
+		if len(adapters) > 0 {
+			connectionOptions.IncludeAdapter = func(adapter string) bool {
+				return o.ComponentRoutes[components.AdapterRole(adapter)] == nil
+			}
+			connectionOptions.RemoteVerify = func(ctx context.Context, orgID string, manifest *compile.Manifest) (runtimeapi.VerifyResponse, error) {
+				return connections.ReadComponentVerification(ctx, o.Store, orgID, manifest, adapters, 2*time.Minute)
+			}
+		}
+	} else if adapter := o.Component.Adapter(); adapter != "" {
+		connectionOptions.IncludeAdapter = func(value string) bool { return value == adapter }
+	} else {
+		connectionOptions.Secrets = nil
+		connectionOptions.IncludeAdapter = func(string) bool { return false }
+	}
+	conns := connections.New(ctx, connectionOptions)
 	gw := &gateway.Gateway{Ledger: o.Store, Trackers: conns, Metrics: m, Log: o.Log, Attempts: 3, Backoff: o.RetryBackoff}
 	reg := tools.New(tools.Deps{Store: o.Store, Gateway: gw, Metrics: m, Log: o.Log})
 	creds := &credentials.Registry{Connections: conns, Ledger: o.Store, EncryptionKey: o.CredentialLedgerKey, Log: o.Log}
@@ -98,7 +122,9 @@ func New(ctx context.Context, o Options) *Platform {
 	return &Platform{
 		MetricsHandler: scrape,
 		Handler: api.New(api.Config{Store: o.Store, Auth: o.Auth, Tools: reg, Connections: conns, Metrics: m,
-			Credentials: creds, Log: o.Log, Console: o.Console, RetirementGrace: o.RetirementGrace}),
+			Credentials: creds, Log: o.Log, Console: o.Console, RetirementGrace: o.RetirementGrace,
+			Component: o.Component, ComponentRoutes: o.ComponentRoutes,
+			ConsoleProjectCompartments: o.ConsoleProjectCompartments, ConsoleReviewPrivateChats: o.ConsoleReviewPrivateChats}),
 		Connections: conns,
 		Credentials: creds,
 		opts:        o,
@@ -109,6 +135,19 @@ func New(ctx context.Context, o Options) *Platform {
 // Start restores the adapters of every active organisation (so ingress
 // resumes after a restart, A20) and starts the background loops.
 func (p *Platform) Start(ctx context.Context) error {
+	if !p.opts.Component.IsCore() {
+		if adapter := p.opts.Component.Adapter(); adapter != "" {
+			if err := p.Connections.ReconcileManifests(ctx, p.opts.Store); err != nil {
+				return err
+			}
+			p.wg.Go(func() { p.Connections.RunManifestSync(ctx, p.opts.Store, p.opts.Interval) })
+			p.wg.Go(func() { p.Connections.RunComponentVerification(ctx, p.opts.Store, adapter, 30*time.Second) })
+			disp := &outbox.Dispatcher{Store: p.opts.Store, Comms: p.Connections, Metrics: p.metrics, Log: p.opts.Log,
+				Interval: p.opts.Interval, AdapterTypes: []string{adapter}}
+			p.wg.Go(func() { disp.Run(ctx) })
+		}
+		return nil
+	}
 	ids, err := p.opts.Store.ActiveOrganizations(ctx)
 	if err != nil {
 		return err
@@ -138,6 +177,14 @@ func (p *Platform) Start(ctx context.Context) error {
 	})
 	loop := &scheduler.Loop{Store: p.opts.Store, Metrics: p.metrics, Log: p.opts.Log, Interval: p.opts.Interval}
 	disp := &outbox.Dispatcher{Store: p.opts.Store, Comms: p.Connections, Metrics: p.metrics, Log: p.opts.Log, Interval: p.opts.Interval}
+	if len(remoteAdapters(p.opts.ComponentRoutes)) > 0 {
+		disp.AdapterTypes = []string{}
+		for adapter := range p.opts.Factories.Communication {
+			if p.opts.ComponentRoutes[components.AdapterRole(adapter)] == nil {
+				disp.AdapterTypes = append(disp.AdapterTypes, adapter)
+			}
+		}
+	}
 	p.wg.Go(func() { loop.Run(ctx) })
 	p.wg.Go(func() { disp.Run(ctx) })
 	ret := &retirement.Loop{Store: p.opts.Store, Credentials: p.Credentials, Metrics: p.metrics, Log: p.opts.Log, Interval: p.opts.Interval}
@@ -159,4 +206,14 @@ func (p *Platform) reconcileCredentials(ctx context.Context) {
 			p.opts.Log.Warn("credential revocation reconciliation incomplete; pending work will retry", "seat", result.Seat, "connection", result.Connection)
 		}
 	}
+}
+
+func remoteAdapters(routes components.Routes) []string {
+	var out []string
+	for _, role := range []components.Role{components.Slack, components.HumanChat} {
+		if routes[role] != nil {
+			out = append(out, role.Adapter())
+		}
+	}
+	return out
 }

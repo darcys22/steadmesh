@@ -274,7 +274,7 @@ func TestSend(t *testing.T) {
 		t.Fatalf("send via user: ts=%q err=%v", ts, err)
 	}
 	ts2, err := a.Send(ctx, connectors.OutboundMessage{
-		ChannelID: "D0BOB", ThreadRef: "1700000000.000042", Text: "threaded",
+		ExternalUserID: "U0BOB", ChannelID: "D0BOB", ThreadRef: "1700000000.000042", Text: "threaded",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -344,5 +344,19 @@ func TestSendInvalidInput(t *testing.T) {
 	}
 	if _, err := a.Send(context.Background(), connectors.OutboundMessage{ChannelID: "D0X", Text: " "}); !errors.Is(err, connectors.ErrPermanent) {
 		t.Fatalf("want ErrPermanent, got %v", err)
+	}
+}
+
+func TestPinnedRecipientRejectsStaleConversationChannel(t *testing.T) {
+	fake, a := setup(t, fakeslack.Options{}, "T0FAKE")
+	_, err := a.Send(context.Background(), connectors.OutboundMessage{
+		ExternalUserID: "U0ALICE", ChannelID: "D0BOB", ThreadRef: "1700000000.000042",
+		Text: "must never leak to Bob",
+	})
+	if !errors.Is(err, connectors.ErrPermanent) {
+		t.Fatalf("stale channel error: %v", err)
+	}
+	if got := fake.Posted(); len(got) != 0 {
+		t.Fatalf("sent to mismatched DM: %+v", got)
 	}
 }
